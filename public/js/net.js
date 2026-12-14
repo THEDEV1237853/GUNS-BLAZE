@@ -1,7 +1,7 @@
 // Networking: WebSocket client + P2P lobbies + offline LocalServer (practice vs bots) with the same protocol
 import * as THREE from '../vendor/three.module.min.js';
-import { stepBody, STAND_HEIGHT } from './physics.js';
-import { SKINS } from './models.js';
+import { stepBody, STAND_HEIGHT } from './physics.js?v=3';
+import { SKINS } from './models.js?v=3';
 
 class Emitter {
   constructor() { this.handlers = new Map(); }
@@ -67,13 +67,23 @@ function loadScript(src) {
 function loadPeerJS() {
   if (window.Peer) return Promise.resolve(window.Peer);
   if (!peerJsPromise) {
-    peerJsPromise = loadScript('https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js')
+    peerJsPromise = loadScript('./vendor/peerjs.min.js')
+      .catch(() => loadScript('https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js'))
       .catch(() => loadScript('https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'))
       .catch((err) => { peerJsPromise = null; throw err; });
   }
   return peerJsPromise;
 }
 
+const PEER_OPTS = {
+  config: {
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: 'stun:stun.cloudflare.com:3478' },
+    ],
+  },
+};
 const P2P_PREFIX = 'gunsblaze-room-';
 const P2P_WEAPONS = { rifle: { damage: 28, head: 2.2, interval: 0.1 }, glock: { damage: 24, head: 2.0, interval: 0.14 }, sniper: { damage: 100, head: 2.5, interval: 1.3 }, knife: { damage: 55, head: 1.0, interval: 0.45 } };
 
@@ -95,7 +105,7 @@ export class PeerHostNet extends Emitter {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
     this.code = Array.from({ length: 6 }, () => chars[(Math.random() * chars.length) | 0]).join('');
     await new Promise((resolve, reject) => {
-      this.peer = new Peer(P2P_PREFIX + this.code);
+      this.peer = new Peer(P2P_PREFIX + this.code, PEER_OPTS);
       const timer = setTimeout(() => reject(new Error('P2P server timed out')), 10000);
       this.peer.on('open', () => { clearTimeout(timer); resolve(); });
       this.peer.on('error', (err) => { clearTimeout(timer); reject(new Error(err?.message || 'P2P error')); });
@@ -243,7 +253,7 @@ export class PeerGuestNet extends Emitter {
     const room = String(code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (!room) throw new Error('Enter a room code');
     await new Promise((resolve, reject) => {
-      this.peer = new Peer();
+      this.peer = new Peer(undefined, PEER_OPTS);
       let done = false;
       const fail = (err) => { if (!done) { done = true; clearTimeout(timer); reject(new Error(err?.message || String(err))); } };
       const timer = setTimeout(() => fail('Room not found or timed out'), 10000);

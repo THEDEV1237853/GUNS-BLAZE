@@ -1,10 +1,10 @@
 // Core FPS game: rendering, player controller, weapons, remote players, effects, HUD
 import * as THREE from '../vendor/three.module.min.js';
-import { buildMap, buildEnvironment } from './map.js';
-import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel } from './models.js';
-import { WEAPONS, WEAPON_ORDER } from './weapons.js';
-import { stepBody, canStand, STAND_HEIGHT, CROUCH_HEIGHT } from './physics.js';
-import * as SFX from './audio.js';
+import { buildMap, buildEnvironment } from './map.js?v=3';
+import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel } from './models.js?v=3';
+import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=3';
+import { stepBody, canStand, STAND_HEIGHT, CROUCH_HEIGHT } from './physics.js?v=3';
+import * as SFX from './audio.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 const SEND_HZ = 20;
@@ -866,31 +866,33 @@ export class Game {
     const loop = () => {
       if (!this.running) return;
       this.raf = requestAnimationFrame(loop);
-      const dt = Math.min(0.05, this.clock.getDelta());
-      this.update(dt);
+      const raw = this.clock.getDelta();
+      const dt = Math.min(0.05, raw);
+      const timerDt = Math.min(0.5, raw);
+      this.update(dt, timerDt);
       this.renderer.render(this.scene, this.camera);
     };
     loop();
   }
-  update(dt) {
+  update(dt, timerDt = dt) {
     if (this.net.update) this.net.update(dt);
-    if (this.alive) this.updatePlayer(dt);
+    if (this.alive) this.updatePlayer(dt, timerDt);
     else this.updateDead(dt);
     this.updateCamera(dt);
     this.updateViewModel(dt);
     this.updateRemotes(dt);
     this.updateEffects(dt);
-    this.updateHud(dt);
+    this.updateHud(timerDt);
     this.drawMinimap();
     // send state
-    this.sendAcc += dt;
+    this.sendAcc += timerDt;
     if (this.sendAcc >= 1 / SEND_HZ) {
       this.sendAcc = 0;
       const p = this.body.pos;
       this.net.send({ t: 'state', x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), ry: +this.yaw.toFixed(3), px: +this.pitch.toFixed(3), w: this.weapon, m: Math.hypot(this.body.vel.x, this.body.vel.z) > 0.5, c: this.crouch });
     }
   }
-  updatePlayer(dt) {
+  updatePlayer(dt, timerDt = dt) {
     const k = this.keys;
     const w = WEAPONS[this.weapon];
     // keyboard arrow look (works alongside mouse and in fallback mode)
@@ -933,9 +935,9 @@ export class Game {
       this.stepDist += hs * dt; this.bobT += dt * hs * 1.6;
       if (this.stepDist > (sprint ? 2.6 : 2.1)) { this.stepDist = 0; if (!this.crouch && !k.AltLeft) SFX.playStep(); }
     }
-    // timers
-    this.fireCd -= dt; this.switchT = Math.max(0, this.switchT - dt); this.swingT = Math.max(0, this.swingT - dt);
-    if (this.reloadT > 0) { this.reloadT -= dt; if (this.reloadT <= 0) { this.reloadT = 0; this.finishReload(); } }
+    // timers (real wall-clock delta so reloads never stall at low FPS)
+    this.fireCd -= timerDt; this.switchT = Math.max(0, this.switchT - timerDt); this.swingT = Math.max(0, this.swingT - timerDt);
+    if (this.reloadT > 0) { this.reloadT -= timerDt; if (this.reloadT <= 0) { this.reloadT = 0; this.finishReload(); } }
     if ((this.mouseDown || this.triggerPulled) && this.isActive()) this.fire();
     this.triggerPulled = false;
     if (sprint && this.ads) this.toggleAim(false);

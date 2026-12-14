@@ -1,10 +1,10 @@
 // Main menu, 3D showcase, settings, lobby browser/room, and match lifecycle
 import * as THREE from '../vendor/three.module.min.js';
-import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS } from './models.js';
-import { WEAPONS, WEAPON_ORDER } from './weapons.js';
-import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js';
-import { Game, escapeHtml } from './game.js';
-import * as SFX from './audio.js';
+import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS } from './models.js?v=3';
+import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=3';
+import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js?v=3';
+import { Game, escapeHtml } from './game.js?v=3';
+import * as SFX from './audio.js?v=3';
 
 const $ = (id) => document.getElementById(id);
 
@@ -604,7 +604,7 @@ $('create-lobby').onclick = async () => {
     detachNet();
     const host = new PeerHostNet();
     wireNetEvents(host, 'p2p-host');
-    await host.host({ name: settings.name, skin: settings.skin, lobbyName: payload.name, ...payload });
+    await host.host({ ...payload, lobbyName: payload.name, name: settings.name, skin: settings.skin });
     setConnStatus('P2P HOST', true);
     toast(`Room created! Code: ${host.code}`, true);
   } catch (err) {
