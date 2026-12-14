@@ -300,8 +300,8 @@ export function buildEnvironment(scene, renderer, quality) {
     uniforms: { top: { value: new THREE.Color(0x3b7bd4) }, bottom: { value: new THREE.Color(0xf2d9b0) }, sunDir: { value: new THREE.Vector3(0.5, 0.6, 0.3).normalize() } },
     vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
     fragmentShader: `uniform vec3 top; uniform vec3 bottom; uniform vec3 sunDir; varying vec3 vP;
-      void main(){ float h = max(vP.y,0.0); vec3 c = mix(bottom, top, pow(h,0.6));
-      float s = max(dot(vP, sunDir),0.0); c += vec3(1.0,0.9,0.7)*pow(s,400.0)*2.0 + vec3(1.0,0.8,0.5)*pow(s,8.0)*0.25;
+      void main(){ float h = max(vP.y,0.0001); vec3 c = mix(bottom, top, pow(h,0.6));
+      float s = max(dot(vP, sunDir),0.0001); c += vec3(1.0,0.9,0.7)*pow(s,400.0)*2.0 + vec3(1.0,0.8,0.5)*pow(s,8.0)*0.25;
       gl_FragColor = vec4(c,1.0);}`,
   });
   const sky = new THREE.Mesh(skyGeo, skyMat); sky.frustumCulled = false; scene.add(sky);
@@ -310,9 +310,10 @@ export function buildEnvironment(scene, renderer, quality) {
   scene.add(new THREE.HemisphereLight(0xbfd8ff, 0xb08a5a, 0.9));
   const sun = new THREE.DirectionalLight(0xfff1d6, 2.4);
   sun.position.set(50, 60, 30);
-  if (quality !== 'low') {
+  const maxTex = renderer?.capabilities?.maxTextureSize || 2048;
+  if (quality !== 'low' && maxTex >= 1024) {
     sun.castShadow = true;
-    const size = quality === 'high' ? 2048 : 1024;
+    const size = Math.min(maxTex, quality === 'high' ? 2048 : 1024);
     sun.shadow.mapSize.set(size, size);
     const c = sun.shadow.camera; c.left = -60; c.right = 60; c.top = 60; c.bottom = -60; c.near = 1; c.far = 200;
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;

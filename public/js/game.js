@@ -1,10 +1,10 @@
 // Core FPS game: rendering, player controller, weapons, remote players, effects, HUD
 import * as THREE from '../vendor/three.module.min.js';
-import { buildMap, buildEnvironment } from './map.js?v=4';
-import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel } from './models.js?v=4';
-import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=4';
-import { stepBody, canStand, STAND_HEIGHT, CROUCH_HEIGHT } from './physics.js?v=4';
-import * as SFX from './audio.js?v=4';
+import { buildMap, buildEnvironment } from './map.js?v=5';
+import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel } from './models.js?v=5';
+import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=5';
+import { stepBody, canStand, STAND_HEIGHT, CROUCH_HEIGHT } from './physics.js?v=5';
+import * as SFX from './audio.js?v=5';
 
 const $ = (id) => document.getElementById(id);
 const SEND_HZ = 20;
@@ -57,24 +57,40 @@ export class Game {
   // ------------------------------------------------------------------ setup
   initRenderer() {
     const q = this.settings.quality;
-    this.canvas = $('game-canvas');
+    $('game-root').classList.remove('hidden');
+    // Replace canvas element so every match gets a fresh WebGL context
+    const oldCanvas = $('game-canvas');
+    const freshCanvas = document.createElement('canvas');
+    freshCanvas.id = 'game-canvas';
+    oldCanvas.replaceWith(freshCanvas);
+    this.canvas = freshCanvas;
+
+    const tryCreate = (opts) => new THREE.WebGLRenderer({ canvas: this.canvas, ...opts });
     try {
-      this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: q !== 'low', powerPreference: 'high-performance' });
+      this.renderer = tryCreate({ antialias: q !== 'low', powerPreference: 'high-performance' });
     } catch {
-      this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false });
+      try {
+        this.renderer = tryCreate({ antialias: false, powerPreference: 'default' });
+      } catch {
+        this.renderer = tryCreate({ antialias: false, failIfMajorPerformanceCaveat: false });
+      }
     }
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? 2 : q === 'medium' ? 1.25 : 0.85));
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.shadowMap.enabled = q !== 'low';
+    const w = window.innerWidth || document.documentElement.clientWidth || 1280;
+    const h = window.innerHeight || document.documentElement.clientHeight || 720;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, q === 'high' ? 2 : q === 'medium' ? 1.25 : 0.85));
+    this.renderer.setSize(w, h);
+    this.renderer.shadowMap.enabled = q !== 'low' && (this.renderer.capabilities?.maxTextureSize || 0) >= 1024;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(this.settings.fov, window.innerWidth / window.innerHeight, 0.03, 900);
+    this.camera = new THREE.PerspectiveCamera(this.settings.fov, w / h, 0.03, 900);
     this.scene.add(this.camera);
     this.onResize = () => {
-      this.camera.aspect = window.innerWidth / window.innerHeight; this.camera.updateProjectionMatrix();
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      const rw = window.innerWidth || document.documentElement.clientWidth || 1280;
+      const rh = window.innerHeight || document.documentElement.clientHeight || 720;
+      this.camera.aspect = rw / rh; this.camera.updateProjectionMatrix();
+      this.renderer.setSize(rw, rh);
     };
     window.addEventListener('resize', this.onResize);
   }
@@ -1085,6 +1101,7 @@ export class Game {
     try { if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock(); } catch {}
     this.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     this.renderer.dispose();
+    try { this.renderer.forceContextLoss?.(); } catch {}
     for (const id of ['scoreboard', 'pause-menu', 'gameover', 'death-screen', 'scope-overlay', 'chat-input-wrap', 'aim-hint', 'touch-controls', 'ingame-settings']) $(id)?.classList.add('hidden');
     $('crosshair').classList.remove('hidden');
     $('killfeed').innerHTML = ''; $('chat-log').innerHTML = ''; $('dmg-indicators').innerHTML = '';

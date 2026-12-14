@@ -1,7 +1,7 @@
 // Networking: WebSocket client + P2P lobbies + offline LocalServer (practice vs bots) with the same protocol
 import * as THREE from '../vendor/three.module.min.js';
-import { stepBody, STAND_HEIGHT } from './physics.js?v=4';
-import { SKINS } from './models.js?v=4';
+import { stepBody, STAND_HEIGHT } from './physics.js?v=5';
+import { SKINS } from './models.js?v=5';
 
 class Emitter {
   constructor() { this.handlers = new Map(); }
@@ -76,6 +76,7 @@ function loadPeerJS() {
 }
 
 const PEER_OPTS = {
+  secure: location.protocol === 'https:',
   config: {
     iceServers: [
       { urls: 'stun:stun.l.google.com:19302' },
@@ -106,7 +107,7 @@ export class PeerHostNet extends Emitter {
     this.code = Array.from({ length: 6 }, () => chars[(Math.random() * chars.length) | 0]).join('');
     await new Promise((resolve, reject) => {
       this.peer = new Peer(P2P_PREFIX + this.code, PEER_OPTS);
-      const timer = setTimeout(() => reject(new Error('P2P server timed out')), 10000);
+      const timer = setTimeout(() => reject(new Error('P2P signaling server timed out (0.peerjs.com may be blocked) — use Practice vs Bots or a custom server URL')), 8000);
       this.peer.on('open', () => { clearTimeout(timer); resolve(); });
       this.peer.on('error', (err) => { clearTimeout(timer); reject(new Error(err?.message || 'P2P error')); });
     });

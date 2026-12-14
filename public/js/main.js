@@ -1,10 +1,10 @@
 // Main menu, 3D showcase, settings, lobby browser/room, and match lifecycle
 import * as THREE from '../vendor/three.module.min.js';
-import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS } from './models.js?v=4';
-import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=4';
-import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js?v=4';
-import { Game, escapeHtml } from './game.js?v=4';
-import * as SFX from './audio.js?v=4';
+import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS } from './models.js?v=5';
+import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=5';
+import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js?v=5';
+import { Game, escapeHtml } from './game.js?v=5';
+import * as SFX from './audio.js?v=5';
 
 window.__GB_BOOTED = true;
 const $ = (id) => document.getElementById(id);
@@ -81,24 +81,15 @@ function promptPassword(text) {
 // ------------------------------------------------------------------ 3D Menu Showcase
 class MenuShowcase {
   constructor() {
-    this.canvas = $('menu-canvas');
-    try {
-      this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
-    } catch {
-      this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false });
-    }
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer = null;
+    this.onPointerDown = (e) => { this.dragging = true; this.lastX = e.clientX; };
+    this.initRenderer();
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x141316);
     this.scene.fog = new THREE.FogExp2(0x141316, 0.075);
 
-    this.camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.05, 100);
+    this.camera = new THREE.PerspectiveCamera(40, (window.innerWidth || 1280) / (window.innerHeight || 720), 0.05, 100);
     this.camera.position.set(0.75, 1.45, 3.6);
     this.camTarget = new THREE.Vector3(-0.35, 1.05, 0);
     this.camWantPos = this.camera.position.clone();
@@ -185,7 +176,6 @@ class MenuShowcase {
     this.t = 0;
     this.active = true;
 
-    this.canvas.addEventListener('pointerdown', (e) => { this.dragging = true; this.lastX = e.clientX; });
     window.addEventListener('pointerup', () => (this.dragging = false));
     window.addEventListener('pointermove', (e) => {
       if (!this.dragging || !this.active) return;
@@ -193,14 +183,38 @@ class MenuShowcase {
       this.lastX = e.clientX;
     });
     window.addEventListener('resize', () => {
-      this.camera.aspect = window.innerWidth / window.innerHeight;
+      if (!this.renderer) return;
+      const rw = window.innerWidth || 1280, rh = window.innerHeight || 720;
+      this.camera.aspect = rw / rh;
       this.camera.updateProjectionMatrix();
-      this.renderer.setSize(window.innerWidth, window.innerHeight);
+      this.renderer.setSize(rw, rh);
     });
 
     this.setOperator(settings.skin, activeWeaponPreview);
     this.setWeapon(activeWeaponPreview);
     this.loop();
+  }
+
+  initRenderer() {
+    if (this.renderer) return;
+    const oldCanvas = $('menu-canvas');
+    const freshCanvas = document.createElement('canvas');
+    freshCanvas.id = 'menu-canvas';
+    oldCanvas.replaceWith(freshCanvas);
+    this.canvas = freshCanvas;
+    this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    try {
+      this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    } catch {
+      this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false });
+    }
+    const w = window.innerWidth || 1280, h = window.innerHeight || 720;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(w, h);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
   }
 
   setOperator(skinKey, weaponKey) {
@@ -248,11 +262,24 @@ class MenuShowcase {
     }
   }
 
-  pause() { this.active = false; cancelAnimationFrame(this.raf); }
-  resume() { if (this.active) return; this.active = true; this.loop(); }
+  pause() {
+    this.active = false;
+    cancelAnimationFrame(this.raf);
+    if (this.renderer) {
+      this.renderer.dispose();
+      try { this.renderer.forceContextLoss?.(); } catch {}
+      this.renderer = null;
+    }
+  }
+  resume() {
+    if (this.active) return;
+    try { this.initRenderer(); } catch (err) { console.error('MenuShowcase resume failed:', err); return; }
+    this.active = true;
+    this.loop();
+  }
 
   loop() {
-    if (!this.active) return;
+    if (!this.active || !this.renderer) return;
     this.raf = requestAnimationFrame(() => this.loop());
     this.t += 0.016;
     if (!this.dragging) this.rotY += this.mode === 'weapon' ? 0.008 : 0.0035;
@@ -727,38 +754,50 @@ function launchMatch({ net: client, myId, lobby, mode }) {
   if (game) { game.destroy(); game = null; }
   showcase.pause();
   $('menu-root').classList.add('hidden');
-  game = new Game({
-    net: client,
-    myId,
-    lobby,
-    settings,
-    mode,
-    onLobbyReturn: (updatedLobby) => {
-      if (game) { game.destroy(); game = null; }
-      $('menu-root').classList.remove('hidden');
-      showcase.resume();
-      currentLobby = updatedLobby;
-      renderLobbyRoom(updatedLobby);
-      showScreen('lobby');
-    },
-    onLeave: () => {
-      if (mode === 'practice') {
-        client.close();
-      } else if (netKind === 'ws' && net) {
-        net.send({ t: 'leave' });
-      } else {
-        detachNet();
-        showP2pMode();
-      }
-      game = null;
-      currentLobby = null;
-      $('menu-root').classList.remove('hidden');
-      showcase.resume();
-      showScreen(mode === 'online' ? 'browser' : 'main');
-      if (mode === 'online' && net && netKind === 'ws' && net.connected) net.send({ t: 'list' });
-    },
-  });
-  game.start();
+  $('game-root').classList.remove('hidden');
+  try {
+    game = new Game({
+      net: client,
+      myId,
+      lobby,
+      settings,
+      mode,
+      onLobbyReturn: (updatedLobby) => {
+        if (game) { game.destroy(); game = null; }
+        $('menu-root').classList.remove('hidden');
+        showcase.resume();
+        currentLobby = updatedLobby;
+        renderLobbyRoom(updatedLobby);
+        showScreen('lobby');
+      },
+      onLeave: () => {
+        if (mode === 'practice') {
+          client.close();
+        } else if (netKind === 'ws' && net) {
+          net.send({ t: 'leave' });
+        } else {
+          detachNet();
+          showP2pMode();
+        }
+        game = null;
+        currentLobby = null;
+        $('menu-root').classList.remove('hidden');
+        showcase.resume();
+        showScreen(mode === 'online' ? 'browser' : 'main');
+        if (mode === 'online' && net && netKind === 'ws' && net.connected) net.send({ t: 'list' });
+      },
+    });
+    game.start();
+  } catch (err) {
+    console.error('Failed to launch match:', err);
+    if (game) { try { game.destroy(); } catch {} game = null; }
+    $('game-root').classList.add('hidden');
+    $('menu-root').classList.remove('hidden');
+    showcase.resume();
+    const msg = 'Could not start 3D match: ' + (err?.message || err);
+    toast(msg);
+    window.__gbShowErr?.(msg);
+  }
 }
 
 $('pause-resume').onclick = () => { SFX.playUI(); if (game) game.resume(); };
