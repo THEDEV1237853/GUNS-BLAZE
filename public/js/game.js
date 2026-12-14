@@ -1,10 +1,10 @@
 // Core FPS game: rendering, player controller, weapons, remote players, effects, HUD
 import * as THREE from '../vendor/three.module.min.js';
-import { buildMap, buildEnvironment } from './map.js?v=5';
-import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel } from './models.js?v=5';
-import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=5';
-import { stepBody, canStand, STAND_HEIGHT, CROUCH_HEIGHT } from './physics.js?v=5';
-import * as SFX from './audio.js?v=5';
+import { buildMap, buildEnvironment } from './map.js?v=7';
+import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel, makeEnvMap } from './models.js?v=7';
+import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=7';
+import { stepBody, canStand, STAND_HEIGHT, CROUCH_HEIGHT } from './physics.js?v=7';
+import * as SFX from './audio.js?v=7';
 
 const $ = (id) => document.getElementById(id);
 const SEND_HZ = 20;
@@ -84,6 +84,7 @@ export class Game {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.scene = new THREE.Scene();
+    this.scene.environment = makeEnvMap(this.renderer, 'desert');
     this.camera = new THREE.PerspectiveCamera(this.settings.fov, w / h, 0.03, 900);
     this.scene.add(this.camera);
     this.onResize = () => {
@@ -1099,6 +1100,7 @@ export class Game {
     this.canvas.removeEventListener('touchend', this.onTouchEnd);
     this.canvas.removeEventListener('touchcancel', this.onTouchEnd);
     try { if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock(); } catch {}
+    if (this.scene.environment) { try { this.scene.environment.dispose(); } catch {} this.scene.environment = null; }
     this.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     this.renderer.dispose();
     try { this.renderer.forceContextLoss?.(); } catch {}

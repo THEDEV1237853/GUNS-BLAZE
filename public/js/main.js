@@ -1,10 +1,10 @@
 // Main menu, 3D showcase, settings, lobby browser/room, and match lifecycle
 import * as THREE from '../vendor/three.module.min.js';
-import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS } from './models.js?v=5';
-import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=5';
-import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js?v=5';
-import { Game, escapeHtml } from './game.js?v=5';
-import * as SFX from './audio.js?v=5';
+import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS, makeEnvMap } from './models.js?v=7';
+import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=7';
+import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js?v=7';
+import { Game, escapeHtml } from './game.js?v=7';
+import * as SFX from './audio.js?v=7';
 
 window.__GB_BOOTED = true;
 const $ = (id) => document.getElementById(id);
@@ -108,9 +108,13 @@ class MenuShowcase {
     rim.position.set(-3.5, 2.8, -2.5);
     this.scene.add(rim);
 
-    const fill = new THREE.DirectionalLight(0x4a80cc, 0.9);
+    const fill = new THREE.DirectionalLight(0x6ea0e8, 1.15);
     fill.position.set(-2.5, 1.4, 2.5);
     this.scene.add(fill);
+
+    const front = new THREE.DirectionalLight(0xfff4e6, 0.95);
+    front.position.set(0.5, 1.2, 4.2);
+    this.scene.add(front);
 
     // Tactical floor & pedestal
     const floor = new THREE.Mesh(
@@ -192,7 +196,14 @@ class MenuShowcase {
 
     this.setOperator(settings.skin, activeWeaponPreview);
     this.setWeapon(activeWeaponPreview);
+    this.applyEnv();
     this.loop();
+  }
+
+  applyEnv() {
+    if (!this.renderer || !this.scene) return;
+    if (this.scene.environment) { try { this.scene.environment.dispose(); } catch {} }
+    this.scene.environment = makeEnvMap(this.renderer, 'studio');
   }
 
   initRenderer() {
@@ -214,7 +225,8 @@ class MenuShowcase {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.15;
+    if (this.scene) this.applyEnv();
   }
 
   setOperator(skinKey, weaponKey) {
@@ -232,7 +244,7 @@ class MenuShowcase {
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z) || 1;
-    const scale = (weaponKey === 'knife' ? 1.15 : weaponKey === 'glock' ? 1.15 : 1.55) / maxDim;
+    const scale = (weaponKey === 'glock' ? 0.92 : weaponKey === 'knife' ? 1.08 : 1.45) / maxDim;
     g.position.sub(center);
     const wrap = new THREE.Group();
     wrap.add(g);
@@ -265,6 +277,7 @@ class MenuShowcase {
   pause() {
     this.active = false;
     cancelAnimationFrame(this.raf);
+    if (this.scene?.environment) { try { this.scene.environment.dispose(); } catch {} this.scene.environment = null; }
     if (this.renderer) {
       this.renderer.dispose();
       try { this.renderer.forceContextLoss?.(); } catch {}
