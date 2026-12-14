@@ -189,16 +189,15 @@ export class Game {
       }
       if (e.code === 'Tab') { e.preventDefault(); $('scoreboard').classList.remove('hidden'); this.renderScoreboard(); return; }
       if ((e.code === 'Escape' || e.code === 'KeyP') && this.running && !this.gameOver) {
-        if (!this.locked) {
-          e.preventDefault();
-          if (this.paused) {
-            if (!$('ingame-settings').classList.contains('hidden')) $('ingame-settings').classList.add('hidden');
-            else this.resume();
-          } else {
-            this.setPaused(true);
-          }
-          return;
+        e.preventDefault();
+        if (this.paused) {
+          if (performance.now() - (this.pausedAt || 0) < 200) return;
+          if (!$('ingame-settings').classList.contains('hidden')) $('ingame-settings').classList.add('hidden');
+          else this.resume();
+        } else {
+          this.setPaused(true);
         }
+        return;
       }
       if (!this.isActive()) return;
       this.keys[e.code] = true;
@@ -354,6 +353,7 @@ export class Game {
   setPaused(show) {
     this.paused = !!show;
     if (show) {
+      this.pausedAt = performance.now();
       this.keys = {}; this.mouseDown = false; this.lastMouse = null;
       try { if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock(); } catch {}
     } else {
