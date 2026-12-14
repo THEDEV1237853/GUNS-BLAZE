@@ -1,5 +1,5 @@
 // Procedural 3D models: weapons + characters
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 
 const matCache = new Map();
 export function mat(color, rough = 0.6, metal = 0.1, extra = {}) {

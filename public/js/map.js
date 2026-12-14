@@ -1,5 +1,5 @@
 // "Dust Yard" map - procedural desert compound with buildings, a sniper tower, cover and vehicles
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 
 function noiseTexture(base, variance, size = 256, extra) {
   const c = document.createElement('canvas'); c.width = c.height = size;

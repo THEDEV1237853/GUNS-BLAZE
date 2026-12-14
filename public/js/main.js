@@ -1,5 +1,5 @@
 // Main menu, 3D showcase, settings, lobby browser/room, and match lifecycle
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS } from './models.js';
 import { WEAPONS, WEAPON_ORDER } from './weapons.js';
 import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js';
@@ -263,7 +263,13 @@ class MenuShowcase {
   }
 }
 
-const showcase = new MenuShowcase();
+let showcase;
+try {
+  showcase = new MenuShowcase();
+} catch (err) {
+  console.error('3D MenuShowcase failed:', err);
+  showcase = { setOperator() {}, setWeapon() {}, setView() {}, pause() {}, resume() {} };
+}
 
 // ------------------------------------------------------------------ Screen Navigation
 function showScreen(name) {
@@ -483,16 +489,32 @@ function wireNetEvents(client, kind) {
   });
 }
 
+const IS_STATIC_HOST = /\.github\.io$|\.pages\.dev$|\.netlify\.app$|\.vercel\.app$/i.test(location.hostname) || location.protocol === 'file:';
+
+function showP2pMode() {
+  setConnStatus('P2P READY', true);
+  $('p2p-banner').classList.remove('hidden');
+  $('lobby-rows').innerHTML = '';
+  $('lobby-empty').classList.remove('hidden');
+  $('lobby-empty').textContent = 'Direct P2P Multiplayer active — click CREATE on the right to start a room and share the Room Code / Invite Link with friends, or enter a friend\'s code above!';
+}
+
 async function ensureWsConnected(customUrl) {
   if (net && netKind === 'ws' && net.connected && !customUrl) {
     net.send({ t: 'hello', name: settings.name, skin: settings.skin });
     return true;
   }
+  const targetUrl = (customUrl !== undefined ? customUrl : settings.serverUrl || '').trim();
+  if (IS_STATIC_HOST && !targetUrl) {
+    if (netKind === 'ws') detachNet();
+    showP2pMode();
+    return false;
+  }
   detachNet();
   setConnStatus('CONNECTING…', false);
   const client = new NetClient();
   try {
-    await client.connect(customUrl || settings.serverUrl);
+    await client.connect(targetUrl);
     wireNetEvents(client, 'ws');
     setConnStatus('ONLINE', true);
     $('p2p-banner').classList.add('hidden');
@@ -500,11 +522,7 @@ async function ensureWsConnected(customUrl) {
     client.send({ t: 'hello', name: settings.name, skin: settings.skin });
     return true;
   } catch {
-    setConnStatus('P2P READY', true);
-    $('p2p-banner').classList.remove('hidden');
-    $('lobby-rows').innerHTML = '';
-    $('lobby-empty').classList.remove('hidden');
-    $('lobby-empty').textContent = 'No dedicated lobby server detected — create a P2P lobby on the right to get a shareable Room Code, or join with a friend\'s code above!';
+    showP2pMode();
     return false;
   }
 }
@@ -596,17 +614,16 @@ $('create-lobby').onclick = async () => {
   }
 };
 
-$('join-code-btn').onclick = async () => {
-  SFX.initAudio(); SFX.playUI();
-  const code = $('join-code').value.trim().toUpperCase();
+async function joinP2pCode(rawCode) {
+  const code = String(rawCode || '').trim().toUpperCase();
   if (!code) { toast('Enter a room code first'); return; }
   const btn = $('join-code-btn');
-  btn.disabled = true; btn.textContent = 'JOINING…';
+  if (btn) { btn.disabled = true; btn.textContent = 'JOINING…'; }
   try {
     detachNet();
     const guest = new PeerGuestNet();
     wireNetEvents(guest, 'p2p-guest');
-    await guest.join({ code, name: settings.name, skin: settings.skin, password: $('cl-pass').value.trim() });
+    await guest.join({ code, name: settings.name, skin: settings.skin, password: $('cl-pass')?.value.trim() || '' });
     setConnStatus('P2P ONLINE', true);
   } catch (err) {
     if (/password/i.test(err.message)) {
@@ -624,8 +641,13 @@ $('join-code-btn').onclick = async () => {
     }
     toast(err.message || 'Could not join room');
   } finally {
-    btn.disabled = false; btn.textContent = 'JOIN CODE';
+    if (btn) { btn.disabled = false; btn.textContent = 'JOIN CODE'; }
   }
+}
+
+$('join-code-btn').onclick = () => {
+  SFX.initAudio(); SFX.playUI();
+  joinP2pCode($('join-code').value);
 };
 
 function renderLobbyRoom(lobby) {
@@ -673,7 +695,8 @@ $('lobby-chat-input').addEventListener('keydown', (e) => {
 
 $('copy-code').onclick = () => {
   const code = $('lobby-code-val').textContent;
-  navigator.clipboard?.writeText(code).then(() => toast(`Copied room code ${code}`, true)).catch(() => toast(`Room code: ${code}`, true));
+  const invite = `${location.origin}${location.pathname}?room=${encodeURIComponent(code)}`;
+  navigator.clipboard?.writeText(invite).then(() => toast(`Copied invite link (Code: ${code})`, true)).catch(() => toast(`Room code: ${code}`, true));
 };
 
 $('leave-lobby').onclick = () => {
@@ -684,7 +707,7 @@ $('leave-lobby').onclick = () => {
     showScreen('browser');
   } else {
     detachNet();
-    setConnStatus('P2P READY', true);
+    showP2pMode();
     showScreen('browser');
   }
 };
@@ -720,6 +743,7 @@ function launchMatch({ net: client, myId, lobby, mode }) {
         net.send({ t: 'leave' });
       } else {
         detachNet();
+        showP2pMode();
       }
       game = null;
       currentLobby = null;
@@ -732,7 +756,7 @@ function launchMatch({ net: client, myId, lobby, mode }) {
   game.start();
 }
 
-$('pause-resume').onclick = () => { SFX.playUI(); if (game) game.requestLock(); };
+$('pause-resume').onclick = () => { SFX.playUI(); if (game) game.resume(); };
 $('pause-settings').onclick = () => {
   SFX.playUI();
   syncAllSettings();
@@ -750,8 +774,20 @@ $('go-again').onclick = () => {
   if (lastPracticeOpts) startPractice(lastPracticeOpts);
 };
 
-// Try connecting in background so status pill shows ONLINE immediately when served by server.js
+// Initial connection check (skip WS probe on static hosts so GitHub Pages is instant)
 (async () => {
+  const roomParam = new URLSearchParams(location.search).get('room');
+  if (roomParam) {
+    showP2pMode();
+    showScreen('browser');
+    $('join-code').value = roomParam.toUpperCase();
+    joinP2pCode(roomParam);
+    return;
+  }
+  if (IS_STATIC_HOST && !settings.serverUrl) {
+    setConnStatus('P2P READY', true);
+    return;
+  }
   if (location.protocol === 'http:' || location.protocol === 'https:') {
     const client = new NetClient();
     try {

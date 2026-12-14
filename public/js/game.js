@@ -1,5 +1,5 @@
 // Core FPS game: rendering, player controller, weapons, remote players, effects, HUD
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { buildMap, buildEnvironment } from './map.js';
 import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel } from './models.js';
 import { WEAPONS, WEAPON_ORDER } from './weapons.js';
@@ -136,21 +136,71 @@ export class Game {
   }
 
   // ------------------------------------------------------------------ input
+  isActive() {
+    return this.running && !this.paused && !this.chatOpen && !this.gameOver;
+  }
+  updateAimHint() {
+    const el = $('aim-hint');
+    if (!el) return;
+    if (!this.isActive() || this.locked || this.touchMode) {
+      el.classList.add('hidden');
+      return;
+    }
+    el.textContent = this.freeAim
+      ? 'FREE-AIM MODE · Move mouse or Arrow keys to look · LMB Shoot · Esc Pause'
+      : 'Click screen to lock mouse · WASD Move · Arrows Look · Esc Pause';
+    el.classList.remove('hidden');
+  }
+  enableFreeAim() {
+    if (this.freeAim) return;
+    this.freeAim = true;
+    this.updateAimHint();
+    clearTimeout(this.hintHideTimer);
+    this.hintHideTimer = setTimeout(() => {
+      if (this.freeAim) $('aim-hint')?.classList.add('hidden');
+    }, 5000);
+  }
+  applyLook(dx, dy) {
+    if (!this.alive) return;
+    let sens = 0.0022 * this.settings.sensitivity;
+    if (this.scoped) sens *= this.settings.scopeSens;
+    else if (this.ads) sens *= 0.75;
+    const inv = this.settings.invertY ? -1 : 1;
+    this.yaw -= dx * sens;
+    this.pitch -= dy * sens * inv;
+    this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch));
+    this.sway.x += dx * 0.00004;
+    this.sway.y += dy * 0.00004;
+  }
   bindInput() {
+    this.paused = false;
+    this.locked = false;
+    this.freeAim = false;
+    this.touchMode = false;
+    this.lastMouse = null;
+    this.touchMove = { x: 0, y: 0, id: null, sx: 0, sy: 0 };
+    this.touchLook = { id: null, lx: 0, ly: 0 };
+
     this.onKeyDown = (e) => {
       if (this.chatOpen) {
         if (e.code === 'Enter') { this.sendChat(); e.preventDefault(); }
         else if (e.code === 'Escape') this.closeChat();
         return;
       }
-      if (e.code === 'Tab') { e.preventDefault(); $('scoreboard').classList.remove('hidden'); this.renderScoreboard(); }
-      if (e.code === 'Escape' && !this.locked && this.running && !this.gameOver) {
-        const paused = !$('pause-menu').classList.contains('hidden');
-        if (paused && $('ingame-settings').classList.contains('hidden')) this.requestLock();
-        else if (!paused) this.showPause(true);
-        return;
+      if (e.code === 'Tab') { e.preventDefault(); $('scoreboard').classList.remove('hidden'); this.renderScoreboard(); return; }
+      if ((e.code === 'Escape' || e.code === 'KeyP') && this.running && !this.gameOver) {
+        if (!this.locked) {
+          e.preventDefault();
+          if (this.paused) {
+            if (!$('ingame-settings').classList.contains('hidden')) $('ingame-settings').classList.add('hidden');
+            else this.resume();
+          } else {
+            this.setPaused(true);
+          }
+          return;
+        }
       }
-      if (!this.locked) return;
+      if (!this.isActive()) return;
       this.keys[e.code] = true;
       if (e.code === 'Digit1') this.selectWeapon('rifle');
       if (e.code === 'Digit2') this.selectWeapon('glock');
@@ -159,26 +209,33 @@ export class Game {
       if (e.code === 'KeyQ') this.selectWeapon(this.prevWeapon || 'glock');
       if (e.code === 'KeyR') this.startReload();
       if (e.code === 'KeyT' || e.code === 'Enter') { e.preventDefault(); this.openChat(); }
-      if (e.code === 'Space') e.preventDefault();
+      if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     };
     this.onKeyUp = (e) => {
       this.keys[e.code] = false;
       if (e.code === 'Tab') $('scoreboard').classList.add('hidden');
     };
     this.onMouseMove = (e) => {
-      if (!this.locked || !this.alive) return;
-      let sens = 0.0022 * this.settings.sensitivity;
-      if (this.scoped) sens *= this.settings.scopeSens;
-      else if (this.ads) sens *= 0.75;
-      const inv = this.settings.invertY ? -1 : 1;
-      this.yaw -= e.movementX * sens;
-      this.pitch -= e.movementY * sens * inv;
-      this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch));
-      this.sway.x += e.movementX * 0.00004; this.sway.y += e.movementY * 0.00004;
+      if (!this.isActive() || !this.alive) return;
+      if (this.locked) {
+        this.applyLook(e.movementX, e.movementY);
+        return;
+      }
+      if (this.freeAim || (e.buttons & 1) || (e.buttons & 2)) {
+        if (this.lastMouse) {
+          const dx = e.clientX - this.lastMouse.x;
+          const dy = e.clientY - this.lastMouse.y;
+          if (Math.abs(dx) < 250 && Math.abs(dy) < 250) this.applyLook(dx * 1.4, dy * 1.4);
+        }
+      }
+      this.lastMouse = { x: e.clientX, y: e.clientY };
     };
     this.onMouseDown = (e) => {
-      if (!this.locked) return;
+      if (!this.isActive()) return;
+      if (!this.locked && e.target !== this.canvas) return;
       SFX.initAudio();
+      this.lastMouse = { x: e.clientX, y: e.clientY };
+      if (!this.locked && !this.freeAim) this.requestLock();
       if (e.button === 0) { this.mouseDown = true; this.triggerPulled = true; }
       if (e.button === 2) this.toggleAim(true);
     };
@@ -187,20 +244,88 @@ export class Game {
       if (e.button === 2 && !this.settings.toggleAim) this.toggleAim(false);
     };
     this.onWheel = (e) => {
-      if (!this.locked) return;
+      if (!this.isActive()) return;
       const i = WEAPON_ORDER.indexOf(this.weapon);
       const n = (i + (e.deltaY > 0 ? 1 : -1) + WEAPON_ORDER.length) % WEAPON_ORDER.length;
       this.selectWeapon(WEAPON_ORDER[n]);
     };
     this.onLockChange = () => {
+      const wasLocked = this.locked;
       this.locked = document.pointerLockElement === this.canvas;
-      if (!this.locked) {
+      if (this.locked) {
+        this.freeAim = false;
+        this.setPaused(false);
+      } else if (wasLocked) {
         this.keys = {}; this.mouseDown = false;
-        if (!this.chatOpen && this.running && !this.gameOver) this.showPause(true);
-      } else this.showPause(false);
+        if (!this.chatOpen && this.running && !this.gameOver) this.setPaused(true);
+      }
+      this.updateAimHint();
     };
-    this.onCanvasClick = () => { if (!this.locked && !this.gameOver) this.requestLock(); };
+    this.onLockError = () => {
+      this.enableFreeAim();
+    };
     this.onContext = (e) => e.preventDefault();
+    this.onBlur = () => { this.keys = {}; this.mouseDown = false; this.lastMouse = null; };
+
+    // Touch controls (phones / tablets)
+    this.onTouchStart = (e) => {
+      if (!this.isActive()) return;
+      if (!this.touchMode) {
+        this.touchMode = true;
+        $('touch-controls')?.classList.remove('hidden');
+        this.updateAimHint();
+      }
+      SFX.initAudio();
+      if (e.target !== this.canvas) return;
+      e.preventDefault();
+      const half = window.innerWidth * 0.45;
+      for (const t of e.changedTouches) {
+        if (t.clientX < half && this.touchMove.id === null) {
+          this.touchMove = { x: 0, y: 0, id: t.identifier, sx: t.clientX, sy: t.clientY };
+        } else if (this.touchLook.id === null) {
+          this.touchLook = { id: t.identifier, lx: t.clientX, ly: t.clientY };
+        }
+      }
+    };
+    this.onTouchMove = (e) => {
+      if (!this.isActive()) return;
+      for (const t of e.changedTouches) {
+        if (t.identifier === this.touchMove.id) {
+          e.preventDefault();
+          const dx = t.clientX - this.touchMove.sx, dy = t.clientY - this.touchMove.sy;
+          const dist = Math.hypot(dx, dy) || 1;
+          const mag = Math.min(1, dist / 55);
+          this.touchMove.x = (dx / dist) * mag;
+          this.touchMove.y = (dy / dist) * mag;
+        } else if (t.identifier === this.touchLook.id) {
+          e.preventDefault();
+          this.applyLook((t.clientX - this.touchLook.lx) * 2.2, (t.clientY - this.touchLook.ly) * 2.2);
+          this.touchLook.lx = t.clientX; this.touchLook.ly = t.clientY;
+        }
+      }
+    };
+    this.onTouchEnd = (e) => {
+      for (const t of e.changedTouches) {
+        if (t.identifier === this.touchMove.id) this.touchMove = { x: 0, y: 0, id: null, sx: 0, sy: 0 };
+        if (t.identifier === this.touchLook.id) this.touchLook = { id: null, lx: 0, ly: 0 };
+      }
+    };
+
+    const bindTouchBtn = (id, down, up) => {
+      const el = $(id); if (!el) return;
+      el.ontouchstart = (e) => { e.preventDefault(); SFX.initAudio(); down(); };
+      el.ontouchend = (e) => { e.preventDefault(); up && up(); };
+    };
+    bindTouchBtn('tb-fire', () => { this.mouseDown = true; this.triggerPulled = true; }, () => { this.mouseDown = false; });
+    bindTouchBtn('tb-aim', () => this.toggleAim(!this.ads));
+    bindTouchBtn('tb-jump', () => { if (this.body.onGround) { this.body.vel.y = 7.2; this.body.onGround = false; } });
+    bindTouchBtn('tb-reload', () => this.startReload());
+    bindTouchBtn('tb-weapon', () => {
+      const i = (WEAPON_ORDER.indexOf(this.weapon) + 1) % WEAPON_ORDER.length;
+      this.selectWeapon(WEAPON_ORDER[i]);
+    });
+    bindTouchBtn('tb-pause', () => this.setPaused(true));
+
     document.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('keyup', this.onKeyUp);
     document.addEventListener('mousemove', this.onMouseMove);
@@ -208,29 +333,55 @@ export class Game {
     document.addEventListener('mouseup', this.onMouseUp);
     document.addEventListener('wheel', this.onWheel, { passive: true });
     document.addEventListener('pointerlockchange', this.onLockChange);
+    document.addEventListener('pointerlockerror', this.onLockError);
     document.addEventListener('contextmenu', this.onContext);
-    this.canvas.addEventListener('click', this.onCanvasClick);
+    window.addEventListener('blur', this.onBlur);
+    this.canvas.addEventListener('touchstart', this.onTouchStart, { passive: false });
+    this.canvas.addEventListener('touchmove', this.onTouchMove, { passive: false });
+    this.canvas.addEventListener('touchend', this.onTouchEnd);
+    this.canvas.addEventListener('touchcancel', this.onTouchEnd);
   }
   requestLock() {
     SFX.initAudio();
-    const p = this.canvas.requestPointerLock();
-    if (p && p.catch) p.catch(() => {});
+    if (!this.canvas.requestPointerLock) { this.enableFreeAim(); return; }
+    try {
+      const p = this.canvas.requestPointerLock();
+      if (p && p.catch) p.catch(() => this.enableFreeAim());
+    } catch {
+      this.enableFreeAim();
+    }
   }
-  showPause(show) {
+  setPaused(show) {
+    this.paused = !!show;
+    if (show) {
+      this.keys = {}; this.mouseDown = false; this.lastMouse = null;
+      try { if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock(); } catch {}
+    } else {
+      $('ingame-settings')?.classList.add('hidden');
+    }
     $('pause-menu').classList.toggle('hidden', !show);
+    this.updateAimHint();
+  }
+  showPause(show) { this.setPaused(show); }
+  resume() {
+    this.setPaused(false);
+    if (!this.touchMode) this.requestLock();
   }
   openChat() {
     this.chatOpen = true;
+    this.keys = {}; this.mouseDown = false;
     $('chat-input-wrap').classList.remove('hidden');
     $('chat-input').value = '';
-    document.exitPointerLock();
+    try { if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock(); } catch {}
+    this.updateAimHint();
     setTimeout(() => $('chat-input').focus(), 0);
   }
   closeChat() {
     this.chatOpen = false;
     $('chat-input-wrap').classList.add('hidden');
     $('chat-input').blur();
-    this.requestLock();
+    if (!this.freeAim && !this.touchMode) this.requestLock();
+    this.updateAimHint();
   }
   sendChat() {
     const text = $('chat-input').value.trim();
@@ -427,8 +578,9 @@ export class Game {
   onGameOver(m) {
     this.gameOver = true;
     this.toggleAim(false);
-    document.exitPointerLock();
+    try { if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock(); } catch {}
     $('pause-menu').classList.add('hidden');
+    $('aim-hint')?.classList.add('hidden');
     const el = $('gameover');
     el.classList.remove('hidden');
     const winner = m.scores[0];
@@ -702,8 +854,14 @@ export class Game {
     this.applySettings(this.settings);
     this.updateWeaponHud();
     this.addChat('SERVER', this.mode === 'online' ? `Match started in ${this.opts.lobby.name}. First to ${this.scoreLimit} kills wins!` : `Practice started vs ${this.players.size - 1} bots. Good luck!`);
-    this.requestLock();
-    this.showPause(false);
+    this.setPaused(false);
+    if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+      this.touchMode = true;
+      $('touch-controls')?.classList.remove('hidden');
+    } else {
+      this.requestLock();
+    }
+    this.updateAimHint();
     this.clock = new THREE.Clock();
     const loop = () => {
       if (!this.running) return;
@@ -735,15 +893,25 @@ export class Game {
   updatePlayer(dt) {
     const k = this.keys;
     const w = WEAPONS[this.weapon];
+    // keyboard arrow look (works alongside mouse and in fallback mode)
+    if (this.isActive()) {
+      const turnRate = 2.2 * (this.scoped ? this.settings.scopeSens : 1);
+      const inv = this.settings.invertY ? -1 : 1;
+      if (k.ArrowLeft) this.yaw += turnRate * dt;
+      if (k.ArrowRight) this.yaw -= turnRate * dt;
+      if (k.ArrowUp) this.pitch = Math.min(1.55, this.pitch + turnRate * 0.75 * dt * inv);
+      if (k.ArrowDown) this.pitch = Math.max(-1.55, this.pitch - turnRate * 0.75 * dt * inv);
+    }
     // crouch
     const wantCrouch = !!(k.KeyC || k.ControlLeft);
     if (wantCrouch) this.crouch = true;
     else if (this.crouch && canStand(this.body, this.map.colliders)) this.crouch = false;
     this.body.height = this.crouch ? CROUCH_HEIGHT : STAND_HEIGHT;
-    // movement
-    let fx = 0, fz = 0;
+    // movement (keyboard + optional touch joystick)
+    let fx = this.touchMove ? this.touchMove.x : 0;
+    let fz = this.touchMove ? this.touchMove.y : 0;
     if (k.KeyW) fz -= 1; if (k.KeyS) fz += 1; if (k.KeyA) fx -= 1; if (k.KeyD) fx += 1;
-    const len = Math.hypot(fx, fz); if (len > 0) { fx /= len; fz /= len; }
+    const len = Math.hypot(fx, fz); if (len > 1) { fx /= len; fz /= len; }
     const sprint = !!k.ShiftLeft && fz < 0 && !this.crouch && !this.ads;
     let speed = 6.0 * w.speed;
     if (sprint) speed *= 1.4;
@@ -768,7 +936,7 @@ export class Game {
     // timers
     this.fireCd -= dt; this.switchT = Math.max(0, this.switchT - dt); this.swingT = Math.max(0, this.swingT - dt);
     if (this.reloadT > 0) { this.reloadT -= dt; if (this.reloadT <= 0) { this.reloadT = 0; this.finishReload(); } }
-    if ((this.mouseDown || this.triggerPulled) && this.locked) this.fire();
+    if ((this.mouseDown || this.triggerPulled) && this.isActive()) this.fire();
     this.triggerPulled = false;
     if (sprint && this.ads) this.toggleAim(false);
   }
@@ -891,6 +1059,7 @@ export class Game {
   destroy() {
     this.running = false;
     cancelAnimationFrame(this.raf);
+    clearTimeout(this.hintHideTimer);
     for (const u of this.unsubs) u();
     document.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('keyup', this.onKeyUp);
@@ -899,13 +1068,18 @@ export class Game {
     document.removeEventListener('mouseup', this.onMouseUp);
     document.removeEventListener('wheel', this.onWheel);
     document.removeEventListener('pointerlockchange', this.onLockChange);
+    document.removeEventListener('pointerlockerror', this.onLockError);
     document.removeEventListener('contextmenu', this.onContext);
-    this.canvas.removeEventListener('click', this.onCanvasClick);
+    window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);
-    if (document.pointerLockElement) document.exitPointerLock();
+    this.canvas.removeEventListener('touchstart', this.onTouchStart);
+    this.canvas.removeEventListener('touchmove', this.onTouchMove);
+    this.canvas.removeEventListener('touchend', this.onTouchEnd);
+    this.canvas.removeEventListener('touchcancel', this.onTouchEnd);
+    try { if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock(); } catch {}
     this.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
     this.renderer.dispose();
-    for (const id of ['scoreboard', 'pause-menu', 'gameover', 'death-screen', 'scope-overlay', 'chat-input-wrap']) $(id).classList.add('hidden');
+    for (const id of ['scoreboard', 'pause-menu', 'gameover', 'death-screen', 'scope-overlay', 'chat-input-wrap', 'aim-hint', 'touch-controls', 'ingame-settings']) $(id)?.classList.add('hidden');
     $('crosshair').classList.remove('hidden');
     $('killfeed').innerHTML = ''; $('chat-log').innerHTML = ''; $('dmg-indicators').innerHTML = '';
     $('game-root').classList.add('hidden');

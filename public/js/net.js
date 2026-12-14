@@ -1,5 +1,5 @@
-// Networking: WebSocket client + an offline LocalServer (practice vs bots) with the same protocol
-import * as THREE from 'three';
+// Networking: WebSocket client + P2P lobbies + offline LocalServer (practice vs bots) with the same protocol
+import * as THREE from '../vendor/three.module.min.js';
 import { stepBody, STAND_HEIGHT } from './physics.js';
 import { SKINS } from './models.js';
 
@@ -55,16 +55,21 @@ export class NetClient extends Emitter {
 
 // Lazy-load PeerJS only if P2P multiplayer is used (e.g. on static GitHub Pages)
 let peerJsPromise = null;
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = () => (window.Peer ? resolve(window.Peer) : reject(new Error('PeerJS did not initialize')));
+    s.onerror = () => { s.remove(); reject(new Error('Failed to load ' + src)); };
+    document.head.appendChild(s);
+  });
+}
 function loadPeerJS() {
   if (window.Peer) return Promise.resolve(window.Peer);
   if (!peerJsPromise) {
-    peerJsPromise = new Promise((resolve, reject) => {
-      const s = document.createElement('script');
-      s.src = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
-      s.onload = () => (window.Peer ? resolve(window.Peer) : reject(new Error('PeerJS failed to load')));
-      s.onerror = () => reject(new Error('Could not load P2P library'));
-      document.head.appendChild(s);
-    });
+    peerJsPromise = loadScript('https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js')
+      .catch(() => loadScript('https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'))
+      .catch((err) => { peerJsPromise = null; throw err; });
   }
   return peerJsPromise;
 }

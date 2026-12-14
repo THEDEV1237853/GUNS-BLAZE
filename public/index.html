@@ -8,9 +8,6 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Black+Ops+One&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
-  <script type="importmap">
-    { "imports": { "three": "./vendor/three.module.min.js" } }
-  </script>
 </head>
 <body>
   <!-- ================= MENU ================= -->
@@ -136,7 +133,7 @@
     <section id="screen-lobby" class="screen wide hidden">
       <div class="lobby-header">
         <h2 class="screen-title" id="lobby-title">LOBBY</h2>
-        <div id="lobby-code-pill" class="code-pill hidden">ROOM CODE: <b id="lobby-code-val"></b> <button class="btn small" id="copy-code">COPY</button></div>
+        <div id="lobby-code-pill" class="code-pill hidden">ROOM CODE: <b id="lobby-code-val"></b> <button class="btn small" id="copy-code">COPY LINK</button></div>
       </div>
       <div class="browser-layout">
         <div class="panel">
@@ -183,8 +180,21 @@
         <div class="timer-box"><b id="timer">10:00</b><small>FIRST TO <span id="score-limit">25</span></small></div>
         <div class="score-box lead"><small>LEADER</small><b id="score-lead">0</b></div>
       </div>
+      <div id="aim-hint" class="hidden"></div>
       <div id="killfeed"></div>
       <div id="fps" class="hidden">0 FPS</div>
+
+      <div id="touch-controls" class="hidden">
+        <div class="touch-pad-hint">DRAG LEFT TO MOVE · DRAG RIGHT TO AIM</div>
+        <div class="touch-btns">
+          <button id="tb-fire" class="tbtn fire">FIRE</button>
+          <button id="tb-aim" class="tbtn">AIM</button>
+          <button id="tb-jump" class="tbtn">JUMP</button>
+          <button id="tb-reload" class="tbtn">R</button>
+          <button id="tb-weapon" class="tbtn">GUN</button>
+          <button id="tb-pause" class="tbtn">☰</button>
+        </div>
+      </div>
 
       <div id="health-box">
         <div class="hp-icon">✚</div>
