@@ -1,0 +1,15 @@
+{
+  "name": "guns-blaze",
+  "version": "1.0.0",
+  "description": "GUNS BLAZE - a multiplayer browser FPS with lobbies, built with Three.js and WebSockets",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.21.2",
+    "three": "^0.170.0",
+    "ws": "^8.18.0"
+  }
+}

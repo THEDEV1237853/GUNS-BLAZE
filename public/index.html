@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GUNS BLAZE</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23121418'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%23ff7a1a' stroke-width='4'/%3E%3Cpath d='M32 6v14M32 44v14M6 32h14M44 32h14' stroke='%23ffb347' stroke-width='4' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='3' fill='%23ff7a1a'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Black+Ops+One&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.min.js" } }
+  </script>
+</head>
+<body>
+  <!-- ================= MENU ================= -->
+  <div id="menu-root">
+    <canvas id="menu-canvas"></canvas>
+    <div class="menu-vignette"></div>
+
+    <div id="conn-status" class="pill">OFFLINE</div>
+
+    <!-- Main -->
+    <section id="screen-main" class="screen">
+      <div class="title-block">
+        <h1 class="logo">GUNS<span>BLAZE</span></h1>
+        <p class="tagline">Tactical multiplayer shooter</p>
+      </div>
+      <div class="name-row">
+        <label>CALLSIGN</label>
+        <input id="player-name" maxlength="16" placeholder="Enter name" />
+      </div>
+      <nav class="main-nav">
+        <button class="btn primary" data-go="browser">PLAY ONLINE</button>
+        <button class="btn" data-go="practice">PRACTICE VS BOTS</button>
+        <button class="btn" data-go="operators">OPERATORS</button>
+        <button class="btn" data-go="armory">ARMORY</button>
+        <button class="btn" data-go="settings">SETTINGS</button>
+        <button class="btn" data-go="controls">CONTROLS</button>
+      </nav>
+      <div class="footer-note">Map: <b>Dust Yard</b> · Mode: <b>Free For All</b></div>
+    </section>
+
+    <!-- Operators -->
+    <section id="screen-operators" class="screen hidden">
+      <h2 class="screen-title">OPERATORS</h2>
+      <div id="skin-list" class="card-list"></div>
+      <button class="btn back" data-go="main">BACK</button>
+    </section>
+
+    <!-- Armory -->
+    <section id="screen-armory" class="screen hidden">
+      <h2 class="screen-title">ARMORY</h2>
+      <div id="weapon-list" class="card-list"></div>
+      <div id="weapon-stats" class="panel"></div>
+      <button class="btn back" data-go="main">BACK</button>
+    </section>
+
+    <!-- Settings -->
+    <section id="screen-settings" class="screen hidden">
+      <h2 class="screen-title">SETTINGS</h2>
+      <div class="panel settings-panel" id="settings-form"></div>
+      <div class="row-btns">
+        <button class="btn" id="settings-reset">RESET DEFAULTS</button>
+        <button class="btn back primary" data-go="back-settings">DONE</button>
+      </div>
+    </section>
+
+    <!-- Controls -->
+    <section id="screen-controls" class="screen hidden">
+      <h2 class="screen-title">CONTROLS</h2>
+      <div class="panel controls-grid">
+        <div><kbd>W A S D</kbd> Move</div><div><kbd>Mouse</kbd> Look</div>
+        <div><kbd>LMB</kbd> Shoot / Stab</div><div><kbd>RMB</kbd> Aim / Scope</div>
+        <div><kbd>Space</kbd> Jump</div><div><kbd>Shift</kbd> Sprint</div>
+        <div><kbd>C</kbd> / <kbd>Ctrl</kbd> Crouch</div><div><kbd>Alt</kbd> Walk (silent)</div>
+        <div><kbd>R</kbd> Reload</div><div><kbd>1-4</kbd> / <kbd>Wheel</kbd> Weapons</div>
+        <div><kbd>Q</kbd> Last weapon</div><div><kbd>Tab</kbd> Scoreboard</div>
+        <div><kbd>T</kbd> / <kbd>Enter</kbd> Chat</div><div><kbd>Esc</kbd> Pause</div>
+      </div>
+      <button class="btn back" data-go="main">BACK</button>
+    </section>
+
+    <!-- Practice -->
+    <section id="screen-practice" class="screen hidden">
+      <h2 class="screen-title">PRACTICE VS BOTS</h2>
+      <div class="panel form">
+        <label>Bots <input type="range" id="pr-bots" min="1" max="10" value="5" /><span id="pr-bots-v">5</span></label>
+        <label>Difficulty
+          <select id="pr-diff"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option></select>
+        </label>
+        <label>Score limit <select id="pr-score"><option>10</option><option selected>20</option><option>30</option><option>50</option></select></label>
+        <label>Time limit <select id="pr-time"><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option></select></label>
+      </div>
+      <div class="row-btns">
+        <button class="btn back" data-go="main">BACK</button>
+        <button class="btn primary" id="practice-start">DEPLOY</button>
+      </div>
+    </section>
+
+    <!-- Lobby browser -->
+    <section id="screen-browser" class="screen wide hidden">
+      <h2 class="screen-title">LOBBIES</h2>
+      <div id="p2p-banner" class="panel p2p-bar hidden">
+        <span class="muted">DIRECT P2P MODE — Share a room code with friends or connect to a server:</span>
+        <div class="p2p-controls">
+          <input id="join-code" maxlength="8" placeholder="ROOM CODE" style="width:140px;text-transform:uppercase;letter-spacing:2px;font-weight:700" />
+          <button class="btn small primary" id="join-code-btn">JOIN CODE</button>
+          <input id="custom-server" placeholder="wss://server-host (optional)" style="width:220px" />
+          <button class="btn small" id="connect-server-btn">CONNECT</button>
+        </div>
+      </div>
+      <div class="browser-layout">
+        <div class="panel lobby-list-panel">
+          <div class="panel-head"><span>Open lobbies</span><button class="btn small" id="refresh-lobbies">⟳ REFRESH</button></div>
+          <table class="lobby-table">
+            <thead><tr><th>Name</th><th>Host</th><th>Players</th><th>Rules</th><th>Status</th><th></th></tr></thead>
+            <tbody id="lobby-rows"></tbody>
+          </table>
+          <div id="lobby-empty" class="empty">No lobbies yet — create one!</div>
+        </div>
+        <div class="panel form create-panel">
+          <div class="panel-head"><span>Create lobby</span></div>
+          <label>Name <input id="cl-name" maxlength="24" placeholder="My Lobby" /></label>
+          <label>Max players <select id="cl-max"><option>2</option><option>4</option><option>6</option><option selected>8</option><option>10</option><option>12</option></select></label>
+          <label>Score limit <select id="cl-score"><option>10</option><option selected>25</option><option>40</option><option>60</option></select></label>
+          <label>Time limit <select id="cl-time"><option value="5">5 min</option><option value="10" selected>10 min</option><option value="20">20 min</option></select></label>
+          <label>Password <input id="cl-pass" maxlength="20" placeholder="(optional)" /></label>
+          <button class="btn primary" id="create-lobby">CREATE</button>
+        </div>
+      </div>
+      <button class="btn back" data-go="main">BACK</button>
+    </section>
+
+    <!-- Lobby room -->
+    <section id="screen-lobby" class="screen wide hidden">
+      <div class="lobby-header">
+        <h2 class="screen-title" id="lobby-title">LOBBY</h2>
+        <div id="lobby-code-pill" class="code-pill hidden">ROOM CODE: <b id="lobby-code-val"></b> <button class="btn small" id="copy-code">COPY</button></div>
+      </div>
+      <div class="browser-layout">
+        <div class="panel">
+          <div class="panel-head"><span id="lobby-count">Players</span><span id="lobby-rules" class="muted"></span></div>
+          <ul id="lobby-players" class="player-list"></ul>
+        </div>
+        <div class="panel chat-panel">
+          <div class="panel-head"><span>Chat</span></div>
+          <div id="lobby-chat" class="lobby-chat"></div>
+          <input id="lobby-chat-input" maxlength="120" placeholder="Say something…" />
+        </div>
+      </div>
+      <div class="row-btns">
+        <button class="btn" id="leave-lobby">LEAVE</button>
+        <span id="lobby-wait" class="muted">Waiting for host to start…</span>
+        <button class="btn primary" id="start-match">START MATCH</button>
+      </div>
+    </section>
+
+    <div id="toast" class="hidden"></div>
+    <div id="modal" class="hidden">
+      <div class="panel modal-box">
+        <p id="modal-text"></p>
+        <input id="modal-input" type="password" />
+        <div class="row-btns"><button class="btn" id="modal-cancel">CANCEL</button><button class="btn primary" id="modal-ok">OK</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= GAME ================= -->
+  <div id="game-root" class="hidden">
+    <canvas id="game-canvas"></canvas>
+    <div id="hud">
+      <div id="damage-vignette"></div>
+      <div id="scope-overlay" class="hidden"><div class="scope-ring"></div><div class="scope-h"></div><div class="scope-v"></div></div>
+      <div id="crosshair"><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i><i class="dot"></i></div>
+      <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+      <div id="dmg-indicators"></div>
+      <div id="center-msg"></div>
+
+      <canvas id="minimap"></canvas>
+      <div id="topbar">
+        <div class="score-box me"><small>YOU</small><b id="score-me">0</b></div>
+        <div class="timer-box"><b id="timer">10:00</b><small>FIRST TO <span id="score-limit">25</span></small></div>
+        <div class="score-box lead"><small>LEADER</small><b id="score-lead">0</b></div>
+      </div>
+      <div id="killfeed"></div>
+      <div id="fps" class="hidden">0 FPS</div>
+
+      <div id="health-box">
+        <div class="hp-icon">✚</div>
+        <div class="hp-wrap"><div id="hp-fill"></div></div>
+        <b id="hp-text">100</b>
+      </div>
+      <div id="ammo-box">
+        <div id="weapon-name">AK-47</div>
+        <div><b id="ammo-mag">30</b><span id="ammo-res">/ 120</span></div>
+        <div class="wslots">
+          <span class="wslot" data-w="rifle">1 AK</span><span class="wslot" data-w="glock">2 GLOCK</span>
+          <span class="wslot" data-w="knife">3 KNIFE</span><span class="wslot" data-w="sniper">4 AWP</span>
+        </div>
+      </div>
+      <div id="reload-bar" class="hidden"><div id="reload-fill"></div><span>RELOADING</span></div>
+
+      <div id="chat-log"></div>
+      <div id="chat-input-wrap" class="hidden"><span>SAY:</span><input id="chat-input" maxlength="120" /></div>
+
+      <div id="death-screen" class="hidden">
+        <div class="death-title">ELIMINATED</div>
+        <div>by <b id="death-killer"></b> · <span id="death-weapon"></span></div>
+        <div id="death-timer"></div>
+      </div>
+
+      <div id="scoreboard" class="hidden">
+        <div class="panel">
+          <div id="sb-title" class="panel-head"></div>
+          <table><thead><tr><th>#</th><th>Player</th><th>Kills</th><th>Deaths</th><th>K/D</th></tr></thead><tbody id="sb-body"></tbody></table>
+        </div>
+      </div>
+
+      <div id="pause-menu" class="hidden">
+        <div class="panel pause-box">
+          <h2>PAUSED</h2>
+          <button class="btn primary" id="pause-resume">RESUME</button>
+          <button class="btn" id="pause-settings">SETTINGS</button>
+          <button class="btn" id="pause-leave">LEAVE MATCH</button>
+        </div>
+      </div>
+
+      <div id="gameover" class="hidden">
+        <div class="panel go-box">
+          <h2 id="go-winner">MATCH OVER</h2>
+          <table id="go-table"></table>
+          <p id="go-note" class="muted"></p>
+          <div class="row-btns">
+            <button class="btn" id="go-menu">MAIN MENU</button>
+            <button class="btn primary" id="go-again">PLAY AGAIN</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <!-- in-game settings overlay reuses the menu settings form -->
+    <div id="ingame-settings" class="hidden">
+      <div class="panel settings-panel" id="ingame-settings-form"></div>
+      <div class="row-btns"><button class="btn primary" id="ingame-settings-done">DONE</button></div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

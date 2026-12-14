@@ -1,0 +1,917 @@
+// Core FPS game: rendering, player controller, weapons, remote players, effects, HUD
+import * as THREE from 'three';
+import { buildMap, buildEnvironment } from './map.js';
+import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel } from './models.js';
+import { WEAPONS, WEAPON_ORDER } from './weapons.js';
+import { stepBody, canStand, STAND_HEIGHT, CROUCH_HEIGHT } from './physics.js';
+import * as SFX from './audio.js';
+
+const $ = (id) => document.getElementById(id);
+const SEND_HZ = 20;
+
+function radialTexture(inner, outer) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const grd = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, inner); grd.addColorStop(1, outer);
+  g.fillStyle = grd; g.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(c);
+}
+function nameTag(text, color) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64;
+  const g = c.getContext('2d');
+  g.font = 'bold 30px Rajdhani, Arial'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 6; g.strokeStyle = 'rgba(0,0,0,0.8)'; g.strokeText(text, 128, 32);
+  g.fillStyle = color; g.fillText(text, 128, 32);
+  const tex = new THREE.CanvasTexture(c);
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: true, transparent: true }));
+  s.scale.set(1.6, 0.4, 1); s.position.y = 2.25;
+  return s;
+}
+
+export class Game {
+  constructor(opts) {
+    this.opts = opts; // { net, myId, lobby, settings, mode, onLeave }
+    this.net = opts.net;
+    this.myId = opts.myId;
+    this.settings = opts.settings;
+    this.mode = opts.mode;
+    this.players = new Map(); // id -> info {name, skin, kills, deaths}
+    this.remotes = new Map(); // id -> remote render state
+    this.unsubs = [];
+    this.keys = {};
+    this.mouseDown = false;
+    this.running = false;
+    this.timeLeft = opts.lobby.endTime ? opts.lobby.endTime - Date.now() : 0;
+    for (const p of opts.lobby.players) this.players.set(p.id, { ...p });
+    this.scoreLimit = opts.lobby.scoreLimit;
+    this.initRenderer();
+    this.initWorld();
+    this.initPlayer();
+    this.initEffects();
+    this.bindInput();
+    this.bindNet();
+    this.buildMinimap();
+  }
+
+  // ------------------------------------------------------------------ setup
+  initRenderer() {
+    const q = this.settings.quality;
+    this.canvas = $('game-canvas');
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: q !== 'low', powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? 2 : q === 'medium' ? 1.25 : 0.85));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.shadowMap.enabled = q !== 'low';
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(this.settings.fov, window.innerWidth / window.innerHeight, 0.03, 900);
+    this.scene.add(this.camera);
+    this.onResize = () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight; this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+    };
+    window.addEventListener('resize', this.onResize);
+  }
+
+  initWorld() {
+    this.env = buildEnvironment(this.scene, this.renderer, this.settings.quality);
+    this.map = buildMap(this.scene, this.settings.quality);
+    if (this.net.attachMap) this.net.attachMap(this.map);
+    this.raycaster = new THREE.Raycaster();
+  }
+
+  initPlayer() {
+    this.body = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), onGround: true, height: STAND_HEIGHT };
+    this.yaw = 0; this.pitch = 0;
+    this.hp = 100; this.alive = true;
+    this.crouch = false; this.eyeH = 1.6;
+    this.ammo = {};
+    for (const k of WEAPON_ORDER) { const w = WEAPONS[k]; this.ammo[k] = { mag: w.mag || 0, reserve: w.reserve || 0 }; }
+    this.weapon = 'rifle';
+    this.fireCd = 0; this.reloadT = 0; this.switchT = 0; this.swingT = 0;
+    this.ads = false; this.adsAmt = 0; this.scoped = false;
+    this.kick = 0; this.recoilPitch = 0;
+    this.stepDist = 0; this.bobT = 0; this.sendAcc = 0;
+    this.sway = new THREE.Vector2();
+    this.lastAttacker = null;
+    // view models
+    this.viewModels = {};
+    this.vmHolder = new THREE.Group();
+    this.camera.add(this.vmHolder);
+    for (const k of WEAPON_ORDER) {
+      const vm = createViewModel(k, this.settings.skin);
+      vm.position.fromArray(WEAPONS[k].vm);
+      vm.visible = false;
+      this.vmHolder.add(vm);
+      this.viewModels[k] = vm;
+    }
+    // viewmodel lights so weapon metal/wood details always read cleanly
+    const vmLight = new THREE.PointLight(0xfff1dc, 1.4, 3); vmLight.position.set(0.35, 0.35, 0.25); this.camera.add(vmLight);
+    const vmRim = new THREE.PointLight(0x9ec5ff, 0.6, 2.5); vmRim.position.set(-0.4, 0.2, -0.2); this.camera.add(vmRim);
+    this.selectWeapon('rifle', true);
+    this.spawn();
+  }
+
+  initEffects() {
+    this.tracers = [];
+    this.particles = [];
+    this.decals = [];
+    this.flashTex = radialTexture('rgba(255,230,150,1)', 'rgba(255,120,20,0)');
+    this.flashSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flashTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    this.flashSprite.visible = false; this.flashSprite.scale.set(0.25, 0.25, 1);
+    this.scene.add(this.flashSprite);
+    this.flashLight = new THREE.PointLight(0xffb060, 0, 8);
+    this.scene.add(this.flashLight);
+    this.flashT = 0;
+    this.decalGeo = new THREE.CircleGeometry(0.05, 10);
+    this.decalMat = new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true, opacity: 0.85, polygonOffset: true, polygonOffsetFactor: -4, depthWrite: false });
+    this.partGeo = new THREE.BoxGeometry(0.04, 0.04, 0.04);
+    this.dustMat = new THREE.MeshBasicMaterial({ color: 0xc9b083 });
+    this.bloodMat = new THREE.MeshBasicMaterial({ color: 0xaa1111 });
+    this.sparkMat = new THREE.MeshBasicMaterial({ color: 0xffcc66 });
+    this.tracerMat = new THREE.LineBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0.9 });
+    this.remoteFlashes = [];
+  }
+
+  // ------------------------------------------------------------------ input
+  bindInput() {
+    this.onKeyDown = (e) => {
+      if (this.chatOpen) {
+        if (e.code === 'Enter') { this.sendChat(); e.preventDefault(); }
+        else if (e.code === 'Escape') this.closeChat();
+        return;
+      }
+      if (e.code === 'Tab') { e.preventDefault(); $('scoreboard').classList.remove('hidden'); this.renderScoreboard(); }
+      if (e.code === 'Escape' && !this.locked && this.running && !this.gameOver) {
+        const paused = !$('pause-menu').classList.contains('hidden');
+        if (paused && $('ingame-settings').classList.contains('hidden')) this.requestLock();
+        else if (!paused) this.showPause(true);
+        return;
+      }
+      if (!this.locked) return;
+      this.keys[e.code] = true;
+      if (e.code === 'Digit1') this.selectWeapon('rifle');
+      if (e.code === 'Digit2') this.selectWeapon('glock');
+      if (e.code === 'Digit3') this.selectWeapon('knife');
+      if (e.code === 'Digit4') this.selectWeapon('sniper');
+      if (e.code === 'KeyQ') this.selectWeapon(this.prevWeapon || 'glock');
+      if (e.code === 'KeyR') this.startReload();
+      if (e.code === 'KeyT' || e.code === 'Enter') { e.preventDefault(); this.openChat(); }
+      if (e.code === 'Space') e.preventDefault();
+    };
+    this.onKeyUp = (e) => {
+      this.keys[e.code] = false;
+      if (e.code === 'Tab') $('scoreboard').classList.add('hidden');
+    };
+    this.onMouseMove = (e) => {
+      if (!this.locked || !this.alive) return;
+      let sens = 0.0022 * this.settings.sensitivity;
+      if (this.scoped) sens *= this.settings.scopeSens;
+      else if (this.ads) sens *= 0.75;
+      const inv = this.settings.invertY ? -1 : 1;
+      this.yaw -= e.movementX * sens;
+      this.pitch -= e.movementY * sens * inv;
+      this.pitch = Math.max(-1.55, Math.min(1.55, this.pitch));
+      this.sway.x += e.movementX * 0.00004; this.sway.y += e.movementY * 0.00004;
+    };
+    this.onMouseDown = (e) => {
+      if (!this.locked) return;
+      SFX.initAudio();
+      if (e.button === 0) { this.mouseDown = true; this.triggerPulled = true; }
+      if (e.button === 2) this.toggleAim(true);
+    };
+    this.onMouseUp = (e) => {
+      if (e.button === 0) this.mouseDown = false;
+      if (e.button === 2 && !this.settings.toggleAim) this.toggleAim(false);
+    };
+    this.onWheel = (e) => {
+      if (!this.locked) return;
+      const i = WEAPON_ORDER.indexOf(this.weapon);
+      const n = (i + (e.deltaY > 0 ? 1 : -1) + WEAPON_ORDER.length) % WEAPON_ORDER.length;
+      this.selectWeapon(WEAPON_ORDER[n]);
+    };
+    this.onLockChange = () => {
+      this.locked = document.pointerLockElement === this.canvas;
+      if (!this.locked) {
+        this.keys = {}; this.mouseDown = false;
+        if (!this.chatOpen && this.running && !this.gameOver) this.showPause(true);
+      } else this.showPause(false);
+    };
+    this.onCanvasClick = () => { if (!this.locked && !this.gameOver) this.requestLock(); };
+    this.onContext = (e) => e.preventDefault();
+    document.addEventListener('keydown', this.onKeyDown);
+    document.addEventListener('keyup', this.onKeyUp);
+    document.addEventListener('mousemove', this.onMouseMove);
+    document.addEventListener('mousedown', this.onMouseDown);
+    document.addEventListener('mouseup', this.onMouseUp);
+    document.addEventListener('wheel', this.onWheel, { passive: true });
+    document.addEventListener('pointerlockchange', this.onLockChange);
+    document.addEventListener('contextmenu', this.onContext);
+    this.canvas.addEventListener('click', this.onCanvasClick);
+  }
+  requestLock() {
+    SFX.initAudio();
+    const p = this.canvas.requestPointerLock();
+    if (p && p.catch) p.catch(() => {});
+  }
+  showPause(show) {
+    $('pause-menu').classList.toggle('hidden', !show);
+  }
+  openChat() {
+    this.chatOpen = true;
+    $('chat-input-wrap').classList.remove('hidden');
+    $('chat-input').value = '';
+    document.exitPointerLock();
+    setTimeout(() => $('chat-input').focus(), 0);
+  }
+  closeChat() {
+    this.chatOpen = false;
+    $('chat-input-wrap').classList.add('hidden');
+    $('chat-input').blur();
+    this.requestLock();
+  }
+  sendChat() {
+    const text = $('chat-input').value.trim();
+    if (text) this.net.send({ t: 'chat', text });
+    this.closeChat();
+  }
+  addChat(name, text) {
+    const log = $('chat-log');
+    const div = document.createElement('div');
+    div.className = 'chat-line' + (name === 'SERVER' ? ' server' : '');
+    div.innerHTML = `<b></b> <span></span>`;
+    div.querySelector('b').textContent = name === 'SERVER' ? '' : name + ':';
+    div.querySelector('span').textContent = text;
+    log.appendChild(div);
+    while (log.children.length > 8) log.removeChild(log.firstChild);
+    setTimeout(() => div.classList.add('fade'), 8000);
+  }
+
+  // ------------------------------------------------------------------ network
+  bindNet() {
+    const on = (t, fn) => this.unsubs.push(this.net.on(t, fn));
+    on('snap', (m) => {
+      this.timeLeft = m.tl;
+      const seen = new Set();
+      for (const s of m.p) {
+        const [id, x, y, z, ry, px, w, mv, cr, alive] = s;
+        if (id === this.myId) continue;
+        seen.add(id);
+        let r = this.remotes.get(id);
+        if (!r) r = this.addRemote(id);
+        if (!r) continue;
+        r.target.set(x, y, z); r.ry = ry; r.px = px; r.moving = !!mv; r.crouch = !!cr;
+        if (r.weapon !== w) { r.weapon = w; setCharacterWeapon(r.char, w); }
+        if (alive && !r.alive) this.reviveRemote(r);
+        if (!alive && r.alive) this.killRemote(r);
+        if (r.fresh) { r.char.position.set(x, y, z); r.fresh = false; }
+      }
+      for (const [id, r] of this.remotes) if (!seen.has(id) && !this.players.has(id)) this.removeRemote(id);
+    });
+    on('shot', (m) => this.onRemoteShot(m));
+    on('dmg', (m) => this.onDamaged(m));
+    on('hitConfirm', (m) => this.onHitConfirm(m));
+    on('kill', (m) => this.onKill(m));
+    on('respawn', (m) => {
+      if (m.id === this.myId) this.spawn();
+      else { const r = this.remotes.get(m.id); if (r) { this.reviveRemote(r); r.fresh = true; } }
+    });
+    on('lobbyUpdate', (m) => this.syncPlayers(m.lobby));
+    on('chat', (m) => this.addChat(m.name, m.text));
+    on('gameOver', (m) => this.onGameOver(m));
+    on('disconnected', () => { this.addChat('SERVER', 'Disconnected from server'); setTimeout(() => this.leave(), 1500); });
+  }
+  syncPlayers(lobby) {
+    const ids = new Set(lobby.players.map((p) => p.id));
+    for (const p of lobby.players) {
+      const cur = this.players.get(p.id);
+      this.players.set(p.id, { ...(cur || {}), ...p });
+    }
+    for (const id of [...this.players.keys()]) if (!ids.has(id)) { this.players.delete(id); this.removeRemote(id); }
+    if (lobby.status === 'waiting' && this.gameOver && this.opts.onLobbyReturn) this.opts.onLobbyReturn(lobby);
+  }
+  addRemote(id) {
+    const info = this.players.get(id);
+    if (!info) return null;
+    const char = createCharacter(info.skin);
+    char.traverse((o) => { if (o.isMesh && o.material.visible !== false && this.settings.quality === 'low') o.castShadow = false; });
+    const tag = nameTag(info.name, '#ff5544');
+    char.add(tag);
+    this.scene.add(char);
+    for (const h of char.userData.hitboxes) h.userData.playerId = id;
+    const r = { id, char, tag, target: new THREE.Vector3(), ry: 0, px: 0, moving: false, crouch: false, weapon: 'rifle', alive: true, fresh: true, deathT: 0, stepT: 0, seenT: 0 };
+    this.remotes.set(id, r);
+    return r;
+  }
+  removeRemote(id) {
+    const r = this.remotes.get(id);
+    if (!r) return;
+    this.scene.remove(r.char);
+    this.remotes.delete(id);
+  }
+  killRemote(r) {
+    r.alive = false; r.deathT = 0;
+  }
+  reviveRemote(r) {
+    r.alive = true; r.char.visible = true; r.char.rotation.x = 0; r.char.rotation.z = 0;
+  }
+
+  onRemoteShot(m) {
+    const o = new THREE.Vector3().fromArray(m.o), e = new THREE.Vector3().fromArray(m.e);
+    const dist = o.distanceTo(this.camera.position);
+    SFX.playShot(m.w, Math.max(1, dist), this.panFor(o));
+    if (m.w !== 'knife') {
+      this.addTracer(o, e);
+      this.remoteFlashes.push({ pos: o, t: 0.05 });
+      if (m.miss) this.addImpact(e, null, this.dustMat, 4);
+    }
+    const r = this.remotes.get(m.id);
+    if (r) r.seenT = 1.5; // reveal on minimap
+  }
+  panFor(pos) {
+    const rel = pos.clone().sub(this.camera.position).normalize();
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    return rel.dot(right);
+  }
+  onDamaged(m) {
+    if (!this.alive) return;
+    this.hp = m.hp;
+    SFX.playHurt();
+    const v = $('damage-vignette'); v.style.opacity = 0.85; clearTimeout(this.vigTimer);
+    this.vigTimer = setTimeout(() => (v.style.opacity = this.hp < 35 ? 0.4 : 0), 250);
+    this.lastAttacker = m.from;
+    // direction indicator
+    const r = this.remotes.get(m.from);
+    if (r) {
+      const dx = r.char.position.x - this.body.pos.x, dz = r.char.position.z - this.body.pos.z;
+      const ang = Math.atan2(-dx, -dz) - this.yaw;
+      const ind = document.createElement('div');
+      ind.className = 'dmg-dir';
+      ind.style.transform = `translate(-50%,-50%) rotate(${-ang}rad)`;
+      $('dmg-indicators').appendChild(ind);
+      setTimeout(() => ind.remove(), 1200);
+    }
+    this.camShake = 0.04;
+  }
+  onHitConfirm(m) {
+    const hm = $('hitmarker');
+    hm.className = m.kill ? 'kill show' : m.head ? 'head show' : 'show';
+    clearTimeout(this.hmTimer);
+    this.hmTimer = setTimeout(() => (hm.className = ''), 180);
+    SFX.playHitmarker(m.head);
+    if (m.kill) SFX.playKill();
+  }
+  onKill(m) {
+    const k = this.players.get(m.killer), v = this.players.get(m.victim);
+    if (k) k.kills = (k.kills || 0) + 1;
+    if (v) v.deaths = (v.deaths || 0) + 1;
+    const feed = $('killfeed');
+    const row = document.createElement('div');
+    row.className = 'kf-row' + (m.killer === this.myId ? ' mine' : '') + (m.victim === this.myId ? ' me-dead' : '');
+    const wname = WEAPONS[m.w]?.name || m.w;
+    row.innerHTML = `<span class="kf-k"></span><span class="kf-w">${wname}${m.head ? ' <i class="hs">✛HS</i>' : ''}</span><span class="kf-v"></span>`;
+    row.querySelector('.kf-k').textContent = m.kName;
+    row.querySelector('.kf-v').textContent = m.vName;
+    feed.prepend(row);
+    while (feed.children.length > 6) feed.removeChild(feed.lastChild);
+    setTimeout(() => row.classList.add('fade'), 6000);
+    setTimeout(() => row.remove(), 7000);
+    if (m.killer === this.myId && m.victim !== this.myId) {
+      this.centerMsg(m.head ? `HEADSHOT · ${m.vName}` : `ELIMINATED · ${m.vName}`, m.head ? 'gold' : '');
+      this.killStreak = (this.killStreak || 0) + 1;
+      if (this.killStreak >= 3) setTimeout(() => this.centerMsg(`${this.killStreak} KILL STREAK!`, 'gold'), 900);
+    }
+    if (m.victim === this.myId) this.die(m);
+    else { const r = this.remotes.get(m.victim); if (r) this.killRemote(r); }
+  }
+  centerMsg(text, cls = '') {
+    const el = $('center-msg');
+    el.textContent = text; el.className = 'show ' + cls;
+    clearTimeout(this.cmTimer);
+    this.cmTimer = setTimeout(() => (el.className = ''), 1600);
+  }
+  die(m) {
+    this.alive = false; this.hp = 0; this.killStreak = 0;
+    this.toggleAim(false);
+    this.vmHolder.visible = false;
+    $('death-screen').classList.remove('hidden');
+    $('death-killer').textContent = m.kName;
+    $('death-weapon').textContent = (WEAPONS[m.w]?.name || m.w) + (m.head ? ' · HEADSHOT' : '');
+    this.deathT = 0;
+    this.respawnCountdown = 3;
+    this.killerId = m.killer;
+  }
+  spawn() {
+    // choose spawn far from enemies
+    const sp = this.map.spawns;
+    let best = sp[0], bestScore = -Infinity;
+    for (const s of sp) {
+      let minD = 999;
+      for (const r of this.remotes.values()) if (r.alive) minD = Math.min(minD, r.char.position.distanceTo(s));
+      const score = minD + Math.random() * 8;
+      if (score > bestScore) { bestScore = score; best = s; }
+    }
+    this.body.pos.copy(best); this.body.vel.set(0, 0, 0);
+    this.yaw = Math.atan2(best.x, best.z); // face map centre
+    this.pitch = 0;
+    this.hp = 100; this.alive = true;
+    for (const k of WEAPON_ORDER) { const w = WEAPONS[k]; this.ammo[k] = { mag: w.mag || 0, reserve: w.reserve || 0 }; }
+    this.reloadT = 0;
+    this.vmHolder.visible = true;
+    this.selectWeapon('rifle', true);
+    $('death-screen')?.classList.add('hidden');
+    $('damage-vignette') && ($('damage-vignette').style.opacity = 0);
+  }
+  onGameOver(m) {
+    this.gameOver = true;
+    this.toggleAim(false);
+    document.exitPointerLock();
+    $('pause-menu').classList.add('hidden');
+    const el = $('gameover');
+    el.classList.remove('hidden');
+    const winner = m.scores[0];
+    $('go-winner').textContent = winner ? (winner.id === this.myId ? 'VICTORY' : `${winner.name} WINS`) : 'MATCH OVER';
+    $('go-winner').className = winner && winner.id === this.myId ? 'win' : '';
+    $('go-table').innerHTML = '<tr><th>#</th><th>Player</th><th>K</th><th>D</th><th>K/D</th></tr>' + m.scores.map((s, i) =>
+      `<tr class="${s.id === this.myId ? 'me' : ''}"><td>${i + 1}</td><td>${escapeHtml(s.name)}</td><td>${s.kills}</td><td>${s.deaths}</td><td>${(s.kills / Math.max(1, s.deaths)).toFixed(2)}</td></tr>`).join('');
+    $('go-note').textContent = this.mode === 'online' ? 'Returning to lobby in 10 seconds…' : '';
+    $('go-again').classList.toggle('hidden', this.mode === 'online');
+  }
+
+  // ------------------------------------------------------------------ weapons
+  selectWeapon(key, instant = false) {
+    if (!instant && (key === this.weapon || !this.alive)) return;
+    if (this.weapon !== key) this.prevWeapon = this.weapon;
+    this.toggleAim(false);
+    this.weapon = key;
+    this.reloadT = 0;
+    for (const k of WEAPON_ORDER) this.viewModels[k].visible = k === key;
+    this.switchT = instant ? 0 : 0.4;
+    this.fireCd = Math.max(this.fireCd, instant ? 0 : 0.35);
+    if (!instant) SFX.playSwitch();
+    this.updateWeaponHud();
+  }
+  toggleAim(on) {
+    const w = WEAPONS[this.weapon];
+    if (this.settings.toggleAim && on) on = !this.ads;
+    if (!w || !w.ads || !this.alive || this.reloadT > 0) on = false;
+    this.ads = on;
+    const scoped = on && !!w?.scope;
+    if (scoped !== this.scoped) {
+      this.scoped = scoped;
+      if (scoped) SFX.playScope();
+      $('scope-overlay').classList.toggle('hidden', !scoped);
+      $('crosshair').classList.toggle('hidden', scoped);
+    }
+  }
+  startReload() {
+    const w = WEAPONS[this.weapon], a = this.ammo[this.weapon];
+    if (w.melee || this.reloadT > 0 || a.mag >= w.mag || a.reserve <= 0 || !this.alive) return;
+    this.toggleAim(false);
+    this.reloadT = w.reload;
+    SFX.playReload(this.weapon);
+  }
+  finishReload() {
+    const w = WEAPONS[this.weapon], a = this.ammo[this.weapon];
+    const need = w.mag - a.mag, take = Math.min(need, a.reserve);
+    a.mag += take; a.reserve -= take;
+    this.updateWeaponHud();
+  }
+  fire() {
+    const w = WEAPONS[this.weapon];
+    if (this.fireCd > 0 || this.reloadT > 0 || this.switchT > 0 || !this.alive) return;
+    if (!w.auto && !this.triggerPulled) return;
+    this.triggerPulled = false;
+    const camPos = this.camera.getWorldPosition(new THREE.Vector3());
+    const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
+
+    if (w.melee) {
+      this.fireCd = w.interval; this.swingT = 0.35;
+      SFX.playShot('knife');
+      const hit = this.castShot(camPos, fwd, w.range);
+      if (hit && hit.playerId) this.net.send({ t: 'hit', target: hit.playerId, w: 'knife', head: hit.head });
+      else if (hit) this.addImpact(hit.point, hit.normal, this.sparkMat, 4);
+      return;
+    }
+    const a = this.ammo[this.weapon];
+    if (a.mag <= 0) { SFX.playEmpty(); this.fireCd = 0.25; this.startReload(); return; }
+    a.mag--; this.fireCd = w.interval;
+    // spread
+    const horizSpeed = Math.hypot(this.body.vel.x, this.body.vel.z);
+    let spread = this.ads ? w.adsSpread : w.spread;
+    spread += Math.min(1, horizSpeed / 6) * w.moveSpread * (this.ads ? 0.5 : 1);
+    if (!this.body.onGround) spread += w.airSpread;
+    if (this.crouch) spread *= 0.7;
+    if (w.auto) spread += Math.min(this.kick, 1) * 0.02;
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);
+    const ang = Math.random() * Math.PI * 2, rad = Math.sqrt(Math.random()) * spread;
+    const dir = fwd.clone().addScaledVector(right, Math.cos(ang) * rad).addScaledVector(up, Math.sin(ang) * rad).normalize();
+    const hit = this.castShot(camPos, dir, w.range);
+    const end = hit ? hit.point : camPos.clone().addScaledVector(dir, w.range);
+    if (hit && hit.playerId) {
+      this.net.send({ t: 'hit', target: hit.playerId, w: this.weapon, head: hit.head });
+      this.addImpact(hit.point, null, this.bloodMat, 8);
+    } else if (hit) {
+      this.addDecal(hit.point, hit.normal);
+      this.addImpact(hit.point, hit.normal, this.dustMat, 6);
+    }
+    // visuals
+    const vm = this.viewModels[this.weapon];
+    const muzzle = vm.userData.muzzle.getWorldPosition(new THREE.Vector3());
+    const tracerFrom = this.scoped ? camPos.clone().addScaledVector(fwd, 0.5).add(new THREE.Vector3(0, -0.1, 0)) : muzzle;
+    if (this.weapon === 'sniper' || Math.random() < 0.6) this.addTracer(tracerFrom, end);
+    if (!this.scoped) { this.flashSprite.position.copy(muzzle); this.flashSprite.visible = true; this.flashSprite.material.rotation = Math.random() * 6; }
+    this.flashLight.position.copy(muzzle); this.flashLight.intensity = 6; this.flashT = 0.05;
+    this.net.send({ t: 'shot', w: this.weapon, o: muzzle.toArray().map((n) => +n.toFixed(2)), e: end.toArray().map((n) => +n.toFixed(2)) });
+    SFX.playShot(this.weapon);
+    // recoil
+    const rec = w.recoil * (this.ads ? 0.65 : 1) * (this.crouch ? 0.8 : 1);
+    this.pitch = Math.min(1.55, this.pitch + rec);
+    this.yaw += (Math.random() - 0.5) * rec * 0.8;
+    this.kick = Math.min(this.kick + (this.weapon === 'sniper' ? 1 : 0.35), 1.5);
+    if (this.weapon === 'sniper') {
+      setTimeout(() => this.toggleAim(false), 120);
+      SFX.playBoltCycle();
+    }
+    if (a.mag === 0 && a.reserve > 0) setTimeout(() => { if (this.weapon === w.key) this.startReload(); }, 300);
+    this.updateWeaponHud();
+  }
+  castShot(origin, dir, range) {
+    this.raycaster.set(origin, dir);
+    this.raycaster.far = range;
+    const hitboxes = [];
+    for (const r of this.remotes.values()) if (r.alive) hitboxes.push(...r.char.userData.hitboxes);
+    const pHits = this.raycaster.intersectObjects(hitboxes, false);
+    const wHits = this.raycaster.intersectObjects(this.map.solids, false);
+    const pH = pHits[0], wH = wHits[0];
+    if (pH && (!wH || pH.distance < wH.distance)) {
+      return { point: pH.point, playerId: pH.object.userData.playerId, head: pH.object.userData.part === 'head' };
+    }
+    if (wH) {
+      const n = wH.face ? wH.face.normal.clone().transformDirection(wH.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
+      return { point: wH.point, normal: n };
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------------------ effects
+  addTracer(a, b) {
+    const geo = new THREE.BufferGeometry().setFromPoints([a.clone(), b.clone()]);
+    const line = new THREE.Line(geo, this.tracerMat.clone());
+    this.scene.add(line);
+    this.tracers.push({ line, t: 0.07 });
+  }
+  addImpact(point, normal, material, n) {
+    for (let i = 0; i < n; i++) {
+      const m = new THREE.Mesh(this.partGeo, material);
+      m.position.copy(point);
+      const v = new THREE.Vector3((Math.random() - 0.5) * 3, Math.random() * 3, (Math.random() - 0.5) * 3);
+      if (normal) v.addScaledVector(normal, 2.5);
+      this.scene.add(m);
+      this.particles.push({ m, v, t: 0.35 + Math.random() * 0.25 });
+    }
+  }
+  addDecal(point, normal) {
+    const d = new THREE.Mesh(this.decalGeo, this.decalMat);
+    d.position.copy(point).addScaledVector(normal, 0.01);
+    d.lookAt(point.clone().add(normal));
+    this.scene.add(d);
+    this.decals.push(d);
+    if (this.decals.length > 80) this.scene.remove(this.decals.shift());
+  }
+  updateEffects(dt) {
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      const tr = this.tracers[i]; tr.t -= dt;
+      tr.line.material.opacity = Math.max(0, tr.t / 0.07);
+      if (tr.t <= 0) { this.scene.remove(tr.line); tr.line.geometry.dispose(); tr.line.material.dispose(); this.tracers.splice(i, 1); }
+    }
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i]; p.t -= dt;
+      p.v.y -= 12 * dt; p.m.position.addScaledVector(p.v, dt);
+      p.m.scale.setScalar(Math.max(0.1, p.t * 2));
+      if (p.t <= 0) { this.scene.remove(p.m); this.particles.splice(i, 1); }
+    }
+    this.flashT -= dt;
+    if (this.flashT <= 0) { this.flashSprite.visible = false; this.flashLight.intensity = 0; }
+    for (let i = this.remoteFlashes.length - 1; i >= 0; i--) {
+      const f = this.remoteFlashes[i];
+      if (!f.sprite) {
+        f.sprite = new THREE.Sprite(this.flashSprite.material); f.sprite.scale.set(0.5, 0.5, 1);
+        f.sprite.position.copy(f.pos); this.scene.add(f.sprite);
+      }
+      f.t -= dt;
+      if (f.t <= 0) { this.scene.remove(f.sprite); this.remoteFlashes.splice(i, 1); }
+    }
+  }
+
+  // ------------------------------------------------------------------ minimap
+  buildMinimap() {
+    const c = $('minimap'); const size = 180; c.width = c.height = size;
+    this.mm = c.getContext('2d');
+    const bg = document.createElement('canvas'); bg.width = bg.height = size;
+    const g = bg.getContext('2d');
+    const S = this.map.bounds; this.mmScale = size / (S * 2 + 4);
+    g.fillStyle = 'rgba(40,32,20,0.85)'; g.fillRect(0, 0, size, size);
+    g.fillStyle = 'rgba(200,180,140,0.9)';
+    for (const col of this.map.colliders) {
+      const b = col.box;
+      if (b.max.y < 0.9) continue;
+      g.fillRect((b.min.x + S + 2) * this.mmScale, (b.min.z + S + 2) * this.mmScale, Math.max(1, (b.max.x - b.min.x) * this.mmScale), Math.max(1, (b.max.z - b.min.z) * this.mmScale));
+    }
+    this.mmBg = bg;
+  }
+  drawMinimap() {
+    const g = this.mm, S = this.map.bounds, k = this.mmScale;
+    g.drawImage(this.mmBg, 0, 0);
+    const toMM = (x, z) => [(x + S + 2) * k, (z + S + 2) * k];
+    for (const r of this.remotes.values()) {
+      if (!r.alive || r.seenT <= 0) continue;
+      const [x, y] = toMM(r.char.position.x, r.char.position.z);
+      g.fillStyle = `rgba(255,60,50,${Math.min(1, r.seenT)})`;
+      g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fill();
+    }
+    const [px, py] = toMM(this.body.pos.x, this.body.pos.z);
+    g.save(); g.translate(px, py); g.rotate(-this.yaw);
+    g.fillStyle = '#3cf0a0'; g.beginPath(); g.moveTo(0, -7); g.lineTo(5, 5); g.lineTo(0, 2); g.lineTo(-5, 5); g.closePath(); g.fill();
+    g.restore();
+  }
+
+  // ------------------------------------------------------------------ HUD
+  updateWeaponHud() {
+    const w = WEAPONS[this.weapon], a = this.ammo[this.weapon];
+    $('weapon-name').textContent = w.name;
+    $('ammo-mag').textContent = w.melee ? '∞' : a.mag;
+    $('ammo-res').textContent = w.melee ? '' : `/ ${a.reserve}`;
+    $('ammo-mag').classList.toggle('low', !w.melee && a.mag <= Math.ceil(w.mag * 0.25));
+    document.querySelectorAll('.wslot').forEach((el) => el.classList.toggle('active', el.dataset.w === this.weapon));
+  }
+  updateHud(dt) {
+    $('hp-text').textContent = Math.max(0, Math.ceil(this.hp));
+    $('hp-fill').style.width = `${Math.max(0, this.hp)}%`;
+    $('hp-fill').className = this.hp < 35 ? 'low' : '';
+    const t = Math.max(0, this.timeLeft || 0);
+    const mm = Math.floor(t / 60000), ss = Math.floor((t % 60000) / 1000);
+    $('timer').textContent = `${mm}:${ss.toString().padStart(2, '0')}`;
+    const me = this.players.get(this.myId);
+    const sorted = [...this.players.values()].sort((a, b) => (b.kills || 0) - (a.kills || 0));
+    const lead = sorted[0];
+    $('score-me').textContent = me ? me.kills || 0 : 0;
+    $('score-lead').textContent = lead ? lead.kills || 0 : 0;
+    $('score-limit').textContent = this.scoreLimit;
+    if (this.reloadT > 0) {
+      const w = WEAPONS[this.weapon];
+      $('reload-bar').classList.remove('hidden');
+      $('reload-fill').style.width = `${(1 - this.reloadT / w.reload) * 100}%`;
+    } else $('reload-bar').classList.add('hidden');
+    // dynamic crosshair gap
+    const w = WEAPONS[this.weapon];
+    const speed = Math.hypot(this.body.vel.x, this.body.vel.z);
+    const gap = 5 + (w.melee ? 0 : (speed / 6) * 10 + (this.body.onGround ? 0 : 12) + this.kick * 10) * (this.ads ? 0.3 : 1);
+    $('crosshair').style.setProperty('--gap', `${gap}px`);
+    $('crosshair').style.opacity = this.ads && !w.scope ? 0.25 : 1;
+    if (this.settings.showFps) {
+      this.fpsAcc = (this.fpsAcc || 0) + dt; this.fpsN = (this.fpsN || 0) + 1;
+      if (this.fpsAcc > 0.5) { $('fps').textContent = `${Math.round(this.fpsN / this.fpsAcc)} FPS`; this.fpsAcc = 0; this.fpsN = 0; }
+    }
+    if (!this.alive) {
+      this.respawnCountdown = Math.max(0, this.respawnCountdown - dt);
+      $('death-timer').textContent = `Respawning in ${this.respawnCountdown.toFixed(1)}s`;
+    }
+  }
+  renderScoreboard() {
+    const rows = [...this.players.values()].sort((a, b) => (b.kills || 0) - (a.kills || 0) || (a.deaths || 0) - (b.deaths || 0));
+    $('sb-body').innerHTML = rows.map((p, i) => `<tr class="${p.id === this.myId ? 'me' : ''}"><td>${i + 1}</td><td>${escapeHtml(p.name)}</td><td>${p.kills || 0}</td><td>${p.deaths || 0}</td><td>${((p.kills || 0) / Math.max(1, p.deaths || 0)).toFixed(2)}</td></tr>`).join('');
+    $('sb-title').textContent = this.opts.lobby.name + ' · Free For All · First to ' + this.scoreLimit;
+  }
+
+  applySettings(s) {
+    this.settings = s;
+    this.baseFov = s.fov;
+    SFX.setVolume(s.volume);
+    $('fps').classList.toggle('hidden', !s.showFps);
+    document.documentElement.style.setProperty('--xhair', s.crosshairColor);
+  }
+
+  // ------------------------------------------------------------------ main loop
+  start() {
+    this.running = true;
+    $('game-root').classList.remove('hidden');
+    this.applySettings(this.settings);
+    this.updateWeaponHud();
+    this.addChat('SERVER', this.mode === 'online' ? `Match started in ${this.opts.lobby.name}. First to ${this.scoreLimit} kills wins!` : `Practice started vs ${this.players.size - 1} bots. Good luck!`);
+    this.requestLock();
+    this.showPause(false);
+    this.clock = new THREE.Clock();
+    const loop = () => {
+      if (!this.running) return;
+      this.raf = requestAnimationFrame(loop);
+      const dt = Math.min(0.05, this.clock.getDelta());
+      this.update(dt);
+      this.renderer.render(this.scene, this.camera);
+    };
+    loop();
+  }
+  update(dt) {
+    if (this.net.update) this.net.update(dt);
+    if (this.alive) this.updatePlayer(dt);
+    else this.updateDead(dt);
+    this.updateCamera(dt);
+    this.updateViewModel(dt);
+    this.updateRemotes(dt);
+    this.updateEffects(dt);
+    this.updateHud(dt);
+    this.drawMinimap();
+    // send state
+    this.sendAcc += dt;
+    if (this.sendAcc >= 1 / SEND_HZ) {
+      this.sendAcc = 0;
+      const p = this.body.pos;
+      this.net.send({ t: 'state', x: +p.x.toFixed(3), y: +p.y.toFixed(3), z: +p.z.toFixed(3), ry: +this.yaw.toFixed(3), px: +this.pitch.toFixed(3), w: this.weapon, m: Math.hypot(this.body.vel.x, this.body.vel.z) > 0.5, c: this.crouch });
+    }
+  }
+  updatePlayer(dt) {
+    const k = this.keys;
+    const w = WEAPONS[this.weapon];
+    // crouch
+    const wantCrouch = !!(k.KeyC || k.ControlLeft);
+    if (wantCrouch) this.crouch = true;
+    else if (this.crouch && canStand(this.body, this.map.colliders)) this.crouch = false;
+    this.body.height = this.crouch ? CROUCH_HEIGHT : STAND_HEIGHT;
+    // movement
+    let fx = 0, fz = 0;
+    if (k.KeyW) fz -= 1; if (k.KeyS) fz += 1; if (k.KeyA) fx -= 1; if (k.KeyD) fx += 1;
+    const len = Math.hypot(fx, fz); if (len > 0) { fx /= len; fz /= len; }
+    const sprint = !!k.ShiftLeft && fz < 0 && !this.crouch && !this.ads;
+    let speed = 6.0 * w.speed;
+    if (sprint) speed *= 1.4;
+    if (this.crouch) speed *= 0.5;
+    if (this.ads) speed *= this.scoped ? 0.45 : 0.65;
+    if (k.AltLeft) speed *= 0.5; // walk (quiet)
+    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    const wx = (fx * cos + fz * sin) * speed, wz = (-fx * sin + fz * cos) * speed;
+    const accel = this.body.onGround ? 14 : 2.5;
+    this.body.vel.x += (wx - this.body.vel.x) * Math.min(1, accel * dt);
+    this.body.vel.z += (wz - this.body.vel.z) * Math.min(1, accel * dt);
+    if (k.Space && this.body.onGround) { this.body.vel.y = 7.2; this.body.onGround = false; }
+    const wasGround = this.body.onGround, fallV = this.body.vel.y;
+    stepBody(this.body, this.body.vel.x * dt, this.body.vel.z * dt, dt, this.map.colliders, this.map.bounds);
+    if (!wasGround && this.body.onGround && fallV < -6) { SFX.playJumpLand(); this.kick += 0.2; }
+    // footsteps
+    const hs = Math.hypot(this.body.vel.x, this.body.vel.z);
+    if (this.body.onGround && hs > 1) {
+      this.stepDist += hs * dt; this.bobT += dt * hs * 1.6;
+      if (this.stepDist > (sprint ? 2.6 : 2.1)) { this.stepDist = 0; if (!this.crouch && !k.AltLeft) SFX.playStep(); }
+    }
+    // timers
+    this.fireCd -= dt; this.switchT = Math.max(0, this.switchT - dt); this.swingT = Math.max(0, this.swingT - dt);
+    if (this.reloadT > 0) { this.reloadT -= dt; if (this.reloadT <= 0) { this.reloadT = 0; this.finishReload(); } }
+    if ((this.mouseDown || this.triggerPulled) && this.locked) this.fire();
+    this.triggerPulled = false;
+    if (sprint && this.ads) this.toggleAim(false);
+  }
+  updateDead(dt) {
+    this.deathT += dt;
+    this.body.vel.set(0, this.body.vel.y, 0);
+    stepBody(this.body, 0, 0, dt, this.map.colliders, this.map.bounds);
+  }
+  updateCamera(dt) {
+    const targetEye = this.alive ? (this.crouch ? 1.1 : 1.6) : 0.4;
+    this.eyeH += (targetEye - this.eyeH) * Math.min(1, dt * (this.alive ? 12 : 4));
+    this.camera.position.set(this.body.pos.x, this.body.pos.y + this.eyeH, this.body.pos.z);
+    let roll = 0;
+    if (!this.alive) {
+      roll = Math.min(1, this.deathT * 2) * 0.5;
+      // look at killer
+      const r = this.remotes.get(this.killerId);
+      if (r) {
+        const dx = r.char.position.x - this.body.pos.x, dz = r.char.position.z - this.body.pos.z;
+        const want = Math.atan2(-dx, -dz);
+        const da = ((want - this.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+        this.yaw += da * Math.min(1, dt * 3);
+      }
+    }
+    this.camShake = Math.max(0, (this.camShake || 0) - dt * 0.2);
+    const sh = this.camShake;
+    this.camera.rotation.set(this.pitch + (Math.random() - 0.5) * sh, this.yaw + (Math.random() - 0.5) * sh, roll, 'YXZ');
+    // FOV for ADS / scope
+    const w = WEAPONS[this.weapon];
+    const base = this.settings.fov;
+    const target = this.scoped ? w.scopeFov : this.ads ? base * (w.adsFov || 0.8) : (this.keys.ShiftLeft && this.alive && Math.hypot(this.body.vel.x, this.body.vel.z) > 6 ? base + 6 : base);
+    this.camera.fov += (target - this.camera.fov) * Math.min(1, dt * (this.scoped ? 30 : 14));
+    this.camera.updateProjectionMatrix();
+  }
+  updateViewModel(dt) {
+    const w = WEAPONS[this.weapon];
+    const vm = this.viewModels[this.weapon];
+    this.adsAmt += ((this.ads ? 1 : 0) - this.adsAmt) * Math.min(1, dt * 14);
+    vm.visible = !this.scoped;
+    const base = new THREE.Vector3().fromArray(w.vm);
+    if (w.ads) base.lerp(new THREE.Vector3().fromArray(w.ads), this.adsAmt);
+    // bob
+    const hs = Math.hypot(this.body.vel.x, this.body.vel.z);
+    const bobAmt = Math.min(1, hs / 6) * (this.body.onGround ? 1 : 0.2) * (1 - this.adsAmt * 0.85);
+    base.x += Math.sin(this.bobT) * 0.012 * bobAmt;
+    base.y += -Math.abs(Math.cos(this.bobT)) * 0.012 * bobAmt;
+    // idle breathing
+    const tt = performance.now() / 1000;
+    base.y += Math.sin(tt * 1.6) * 0.002 * (1 - this.adsAmt);
+    // sway
+    this.sway.multiplyScalar(Math.max(0, 1 - dt * 8));
+    base.x -= this.sway.x * (1 - this.adsAmt * 0.8);
+    base.y += this.sway.y * (1 - this.adsAmt * 0.8);
+    // recoil kick
+    this.kick = Math.max(0, this.kick - dt * (this.weapon === 'sniper' ? 2.5 : 6));
+    base.z += this.kick * 0.04;
+    let rx = this.kick * 0.12, ry = 0, rz = 0;
+    // bolt cycle tilt on sniper
+    if (this.weapon === 'sniper' && this.fireCd > 0.2 && this.fireCd < 1.05 && this.reloadT <= 0) {
+      const bp = Math.sin(((this.fireCd - 0.2) / 0.85) * Math.PI);
+      rz += bp * 0.28; rx += bp * 0.12;
+    }
+    // reload animation
+    const mag = vm.userData.gun.getObjectByName('mag');
+    if (this.reloadT > 0) {
+      const p = 1 - this.reloadT / w.reload;
+      const s = Math.sin(Math.min(1, p) * Math.PI);
+      rx -= s * 0.5; rz += s * 0.4; base.y -= s * 0.08;
+      if (mag) mag.position.y = p > 0.2 && p < 0.6 ? -0.15 : 0;
+    } else if (mag) {
+      mag.position.y = 0;
+    }
+    // switch (draw) animation
+    if (this.switchT > 0) { const s = this.switchT / 0.4; base.y -= s * 0.25; rx -= s * 0.8; }
+    // knife swing
+    if (this.swingT > 0) {
+      const s = Math.sin((1 - this.swingT / 0.35) * Math.PI);
+      ry += s * 0.9; rx -= s * 0.4; base.x -= s * 0.12; base.z -= s * 0.12;
+    }
+    // sprint pose
+    if (this.keys.ShiftLeft && hs > 6.5 && this.alive) { ry += 0.5; rx -= 0.25; base.x -= 0.03; }
+    vm.position.lerp(base, Math.min(1, dt * 25));
+    vm.rotation.x += (rx - vm.rotation.x) * Math.min(1, dt * 20);
+    vm.rotation.y += (ry - vm.rotation.y) * Math.min(1, dt * 20);
+    vm.rotation.z += (rz - vm.rotation.z) * Math.min(1, dt * 20);
+    if (this.flashSprite.visible && !this.scoped) this.flashSprite.position.copy(vm.userData.muzzle.getWorldPosition(new THREE.Vector3()));
+  }
+  updateRemotes(dt) {
+    for (const r of this.remotes.values()) {
+      const c = r.char;
+      c.position.lerp(r.target, Math.min(1, dt * 14));
+      const da = ((r.ry - c.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+      c.rotation.y += da * Math.min(1, dt * 14);
+      r.seenT = Math.max(0, r.seenT - dt);
+      if (r.alive) {
+        animateCharacter(c, dt, r.moving, r.px, r.crouch);
+        if (r.moving && !r.crouch) {
+          r.stepT -= dt;
+          if (r.stepT <= 0) {
+            r.stepT = 0.38;
+            const d = c.position.distanceTo(this.body.pos);
+            if (d < 25) SFX.playStep(Math.max(1, d), this.panFor(c.position));
+          }
+        }
+      } else {
+        r.deathT += dt;
+        c.rotation.x = -Math.min(1, r.deathT * 3) * Math.PI / 2;
+        if (r.deathT > 2.5) c.visible = false;
+      }
+      r.tag.visible = r.alive && this.settings.nameTags !== false;
+    }
+  }
+
+  leave() {
+    if (this.left) return;
+    this.left = true;
+    this.destroy();
+    this.opts.onLeave && this.opts.onLeave();
+  }
+  destroy() {
+    this.running = false;
+    cancelAnimationFrame(this.raf);
+    for (const u of this.unsubs) u();
+    document.removeEventListener('keydown', this.onKeyDown);
+    document.removeEventListener('keyup', this.onKeyUp);
+    document.removeEventListener('mousemove', this.onMouseMove);
+    document.removeEventListener('mousedown', this.onMouseDown);
+    document.removeEventListener('mouseup', this.onMouseUp);
+    document.removeEventListener('wheel', this.onWheel);
+    document.removeEventListener('pointerlockchange', this.onLockChange);
+    document.removeEventListener('contextmenu', this.onContext);
+    this.canvas.removeEventListener('click', this.onCanvasClick);
+    window.removeEventListener('resize', this.onResize);
+    if (document.pointerLockElement) document.exitPointerLock();
+    this.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    this.renderer.dispose();
+    for (const id of ['scoreboard', 'pause-menu', 'gameover', 'death-screen', 'scope-overlay', 'chat-input-wrap']) $(id).classList.add('hidden');
+    $('crosshair').classList.remove('hidden');
+    $('killfeed').innerHTML = ''; $('chat-log').innerHTML = ''; $('dmg-indicators').innerHTML = '';
+    $('game-root').classList.add('hidden');
+  }
+}
+
+export function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
