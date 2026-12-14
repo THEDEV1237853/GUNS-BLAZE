@@ -1,7 +1,7 @@
 // Networking: WebSocket client + P2P lobbies + offline LocalServer (practice vs bots) with the same protocol
 import * as THREE from '../vendor/three.module.min.js';
-import { stepBody, STAND_HEIGHT } from './physics.js?v=3';
-import { SKINS } from './models.js?v=3';
+import { stepBody, STAND_HEIGHT } from './physics.js?v=4';
+import { SKINS } from './models.js?v=4';
 
 class Emitter {
   constructor() { this.handlers = new Map(); }

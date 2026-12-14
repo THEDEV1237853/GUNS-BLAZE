@@ -1,10 +1,10 @@
 // Core FPS game: rendering, player controller, weapons, remote players, effects, HUD
 import * as THREE from '../vendor/three.module.min.js';
-import { buildMap, buildEnvironment } from './map.js?v=3';
-import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel } from './models.js?v=3';
-import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=3';
-import { stepBody, canStand, STAND_HEIGHT, CROUCH_HEIGHT } from './physics.js?v=3';
-import * as SFX from './audio.js?v=3';
+import { buildMap, buildEnvironment } from './map.js?v=4';
+import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel } from './models.js?v=4';
+import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=4';
+import { stepBody, canStand, STAND_HEIGHT, CROUCH_HEIGHT } from './physics.js?v=4';
+import * as SFX from './audio.js?v=4';
 
 const $ = (id) => document.getElementById(id);
 const SEND_HZ = 20;
@@ -58,7 +58,11 @@ export class Game {
   initRenderer() {
     const q = this.settings.quality;
     this.canvas = $('game-canvas');
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: q !== 'low', powerPreference: 'high-performance' });
+    try {
+      this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: q !== 'low', powerPreference: 'high-performance' });
+    } catch {
+      this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false });
+    }
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, q === 'high' ? 2 : q === 'medium' ? 1.25 : 0.85));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = q !== 'low';

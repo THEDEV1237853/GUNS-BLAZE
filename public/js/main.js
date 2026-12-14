@@ -1,11 +1,12 @@
 // Main menu, 3D showcase, settings, lobby browser/room, and match lifecycle
 import * as THREE from '../vendor/three.module.min.js';
-import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS } from './models.js?v=3';
-import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=3';
-import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js?v=3';
-import { Game, escapeHtml } from './game.js?v=3';
-import * as SFX from './audio.js?v=3';
+import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS } from './models.js?v=4';
+import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=4';
+import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js?v=4';
+import { Game, escapeHtml } from './game.js?v=4';
+import * as SFX from './audio.js?v=4';
 
+window.__GB_BOOTED = true;
 const $ = (id) => document.getElementById(id);
 
 const DEFAULTS = {
@@ -17,7 +18,7 @@ const DEFAULTS = {
   toggleAim: false,
   fov: 75,
   volume: 0.7,
-  quality: 'high',
+  quality: 'medium',
   crosshairColor: '#00ff88',
   showFps: false,
   nameTags: true,
@@ -81,7 +82,11 @@ function promptPassword(text) {
 class MenuShowcase {
   constructor() {
     this.canvas = $('menu-canvas');
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    try {
+      this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    } catch {
+      this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: false });
+    }
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;

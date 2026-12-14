@@ -20,8 +20,8 @@ function noiseTexture(base, variance, size = 256, extra) {
 }
 
 function makeTextures() {
-  const sand = noiseTexture('#c9a46a', 28, 512, (ctx, s) => {
-    for (let i = 0; i < 400; i++) {
+  const sand = noiseTexture('#c9a46a', 28, 256, (ctx, s) => {
+    for (let i = 0; i < 200; i++) {
       ctx.fillStyle = `rgba(${120 + Math.random() * 60},${90 + Math.random() * 40},50,0.25)`;
       ctx.beginPath(); ctx.arc(Math.random() * s, Math.random() * s, Math.random() * 3, 0, 7); ctx.fill();
     }
@@ -312,7 +312,7 @@ export function buildEnvironment(scene, renderer, quality) {
   sun.position.set(50, 60, 30);
   if (quality !== 'low') {
     sun.castShadow = true;
-    const size = quality === 'high' ? 4096 : 2048;
+    const size = quality === 'high' ? 2048 : 1024;
     sun.shadow.mapSize.set(size, size);
     const c = sun.shadow.camera; c.left = -60; c.right = 60; c.top = 60; c.bottom = -60; c.near = 1; c.far = 200;
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
