@@ -15,10 +15,14 @@ const wss = new WebSocketServer({ server });
 
 // Server-side weapon table (authoritative damage + fire-rate checks)
 const WEAPONS = {
-  rifle: { damage: 28, head: 2.2, interval: 0.1 },
+  rifle: { damage: 28, head: 2.2, interval: 0.10 },
+  m4a1: { damage: 24, head: 2.1, interval: 0.085 },
   glock: { damage: 24, head: 2.0, interval: 0.14 },
-  sniper: { damage: 100, head: 2.5, interval: 1.3 },
+  deagle: { damage: 54, head: 2.2, interval: 0.34 },
   knife: { damage: 55, head: 1.0, interval: 0.45 },
+  karambit: { damage: 48, head: 1.0, interval: 0.32 },
+  sniper: { damage: 100, head: 2.5, interval: 1.30 },
+  barrett: { damage: 120, head: 2.5, interval: 0.95 },
 };
 const SKINS = ['viper', 'ghost', 'ranger', 'frost', 'blaze'];
 const RESPAWN_MS = 3000;
@@ -215,7 +219,7 @@ wss.on('connection', (ws) => {
         break;
       case 'state':
         if (l && l.status === 'playing') {
-          c.state = [+m.x || 0, +m.y || 0, +m.z || 0, +m.ry || 0, +m.px || 0, String(m.w || 'rifle').slice(0, 8), m.m ? 1 : 0, m.c ? 1 : 0];
+          c.state = [+m.x || 0, +m.y || 0, +m.z || 0, +m.ry || 0, +m.px || 0, String(m.w || 'rifle').slice(0, 12), m.m ? 1 : 0, m.c ? 1 : 0];
         }
         break;
       case 'shot':

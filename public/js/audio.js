@@ -51,23 +51,41 @@ export function playShot(weapon, distance = 0, pan = 0) {
     noise(dest, 0.25, 'lowpass', 2600, 0.8, 0.001, 0.22);
     noise(dest, 0.08, 'bandpass', 900, 1.2, 0.001, 0.07);
     tone(dest, 0.12, 160, 50, 'triangle', 0.8);
+  } else if (weapon === 'm4a1') {
+    noise(dest, 0.19, 'bandpass', 2400, 0.7, 0.001, 0.17);
+    noise(dest, 0.07, 'highpass', 1800, 0.9, 0.001, 0.06);
+    tone(dest, 0.09, 220, 72, 'triangle', 0.65);
   } else if (weapon === 'glock') {
     noise(dest, 0.16, 'bandpass', 2000, 0.8, 0.001, 0.14);
     tone(dest, 0.08, 300, 80, 'square', 0.25);
+  } else if (weapon === 'deagle') {
+    noise(dest, 0.36, 'lowpass', 2200, 0.7, 0.001, 0.32);
+    noise(dest, 0.12, 'bandpass', 1400, 1.0, 0.001, 0.10);
+    tone(dest, 0.18, 190, 42, 'sawtooth', 0.72);
   } else if (weapon === 'sniper') {
     noise(dest, 0.9, 'lowpass', 1800, 0.6, 0.001, 0.8);
     noise(dest, 0.12, 'highpass', 3000, 0.7, 0.001, 0.1);
     tone(dest, 0.35, 120, 30, 'sawtooth', 0.7);
-    noise(dest, 1.2, 'lowpass', 400, 0.5, 0.05, 1.1, 0.08); // echo tail
+    noise(dest, 1.2, 'lowpass', 400, 0.5, 0.05, 1.1, 0.08);
+  } else if (weapon === 'barrett') {
+    noise(dest, 1.1, 'lowpass', 1400, 0.5, 0.001, 0.95);
+    noise(dest, 0.16, 'highpass', 2400, 0.6, 0.001, 0.14);
+    tone(dest, 0.48, 95, 24, 'sawtooth', 0.92);
+    noise(dest, 1.4, 'lowpass', 320, 0.5, 0.04, 1.3, 0.06);
   } else if (weapon === 'knife') {
     noise(dest, 0.18, 'bandpass', 3500, 2, 0.04, 0.16);
+  } else if (weapon === 'karambit') {
+    noise(dest, 0.14, 'bandpass', 4800, 2.5, 0.02, 0.12);
+    tone(dest, 0.09, 2600, 1900, 'sine', 0.18);
   }
 }
 export function playBoltCycle() { if (!ctx) return; const d = out(0.35); noise(d, 0.06, 'highpass', 2500, 1, 0.001, 0.05, 0.25); noise(d, 0.06, 'highpass', 3200, 1, 0.001, 0.05, 0.55); }
 export function playReload(weapon) {
   if (!ctx) return;
   const d = out(0.4);
-  const times = weapon === 'sniper' ? [0.3, 1.2, 2.2, 2.6] : weapon === 'glock' ? [0.3, 1.0, 1.3] : [0.3, 1.2, 1.8, 2.0];
+  const times = (weapon === 'sniper' || weapon === 'barrett') ? [0.3, 1.2, 2.2, 2.6]
+    : (weapon === 'glock' || weapon === 'deagle') ? [0.3, 1.0, 1.3]
+    : [0.3, 1.2, 1.8, 2.0];
   times.forEach((t, i) => { noise(d, 0.07, 'bandpass', 1800 + i * 600, 3, 0.001, 0.06, t); tone(d, 0.05, 900 + i * 200, 500, 'square', 0.1, t); });
 }
 export function playEmpty() { if (!ctx) return; const d = out(0.3); tone(d, 0.04, 1800, 1200, 'square', 0.3); }

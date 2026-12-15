@@ -76,7 +76,49 @@ function getTextures() {
   const skull = new THREE.CanvasTexture(sc);
   skull.colorSpace = THREE.SRGBColorSpace;
 
-  _texCache = { wood, grip, skull };
+  // Brushed machined steel texture (for slides, barrels, receivers, blades)
+  const mc = document.createElement('canvas'); mc.width = 256; mc.height = 64;
+  const mg = mc.getContext('2d');
+  mg.fillStyle = '#c8cfd8'; mg.fillRect(0, 0, 256, 64);
+  for (let y = 0; y < 64; y++) {
+    const lum = 188 + Math.round(Math.sin(y * 1.7) * 14 + (Math.random() - 0.5) * 20);
+    mg.fillStyle = `rgb(${lum},${lum + 2},${lum + 6})`;
+    mg.fillRect(0, y, 256, 1);
+  }
+  const brushed = new THREE.CanvasTexture(mc);
+  brushed.wrapS = brushed.wrapT = THREE.RepeatWrapping;
+  brushed.colorSpace = THREE.SRGBColorSpace;
+
+  // Carbon fiber / tactical G10 weave texture
+  const cc = document.createElement('canvas'); cc.width = 64; cc.height = 64;
+  const cg = cc.getContext('2d');
+  cg.fillStyle = '#1b1d22'; cg.fillRect(0, 0, 64, 64);
+  for (let y = 0; y < 64; y += 8) {
+    for (let x = 0; x < 64; x += 8) {
+      cg.fillStyle = ((x + y) / 8) % 2 === 0 ? '#2b2f38' : '#131519';
+      cg.fillRect(x, y, 6, 4);
+      cg.fillStyle = '#363b46';
+      cg.fillRect(x + 2, y + 4, 4, 3);
+    }
+  }
+  const carbon = new THREE.CanvasTexture(cc);
+  carbon.wrapS = carbon.wrapT = THREE.RepeatWrapping;
+  carbon.repeat.set(3, 3);
+  carbon.colorSpace = THREE.SRGBColorSpace;
+
+  // Anodized titanium fade gradient (Karambit blade finish)
+  const fc = document.createElement('canvas'); fc.width = 256; fc.height = 64;
+  const fg = fc.getContext('2d');
+  const fgrd = fg.createLinearGradient(0, 0, 256, 0);
+  fgrd.addColorStop(0.0, '#443266');
+  fgrd.addColorStop(0.35, '#8c3572');
+  fgrd.addColorStop(0.7, '#d46a34');
+  fgrd.addColorStop(1.0, '#f0be4a');
+  fg.fillStyle = fgrd; fg.fillRect(0, 0, 256, 64);
+  const fade = new THREE.CanvasTexture(fc);
+  fade.colorSpace = THREE.SRGBColorSpace;
+
+  _texCache = { wood, grip, skull, brushed, carbon, fade };
   return _texCache;
 }
 
@@ -239,19 +281,38 @@ function capsule(r, len, material, x = 0, y = 0, z = 0) {
   m.position.set(x, y, z);
   return shadow(m);
 }
+// Real notched MIL-STD-1913 Picatinny rail segment along Z
+function addPicRail(parent, x, y, zStart, zEnd, width, height, material, pitch = 0.014) {
+  const len = Math.abs(zEnd - zStart);
+  const mid = (zStart + zEnd) / 2;
+  parent.add(bevelBox(width * 0.72, height * 0.55, len, 0.001, material, x, y - height * 0.22, mid));
+  const count = Math.max(2, Math.floor(len / pitch));
+  const step = len / count;
+  const minZ = Math.min(zStart, zEnd);
+  for (let i = 0; i < count; i++) {
+    parent.add(box(width, height * 0.55, step * 0.55, material, x, y + height * 0.15, minZ + (i + 0.5) * step));
+  }
+}
 
 // Shared tactical PBR materials
-const GUNMETAL = () => mat(0x363b42, 0.30, 0.85);
-const GUNMETAL_DARK = () => mat(0x22262b, 0.38, 0.78);
-const BLACK_POLY = () => mat(0x25282e, 0.72, 0.12);
+const GUNMETAL = () => mat(0x3a4048, 0.28, 0.86, { map: getTextures().brushed });
+const GUNMETAL_DARK = () => mat(0x23272d, 0.36, 0.80);
+const PARKERIZED = () => mat(0x2d323a, 0.44, 0.74, { map: getTextures().brushed });
+const BLACK_POLY = () => mat(0x24272d, 0.70, 0.12);
 const STIPPLE_POLY = () => mat(0x282b30, 0.86, 0.08, { map: getTextures().grip });
-const CHROME = () => mat(0xd0d6de, 0.16, 0.94);
-const RAZOR_STEEL = () => mat(0xe6ecf4, 0.10, 0.98);
-const DARK_BORE = () => mat(0x090a0c, 0.9, 0.1);
-const WOOD_FINE = () => mat(0x9a5628, 0.44, 0.04, { map: getTextures().wood });
-const WOOD_DARK = () => mat(0x6d3918, 0.50, 0.04, { map: getTextures().wood });
-const BAKELITE = () => mat(0xa84618, 0.40, 0.08);
+const CARBON_FIBER = () => mat(0xffffff, 0.45, 0.22, { map: getTextures().carbon });
+const FDE_POLY = () => mat(0xa8926d, 0.74, 0.06, { map: getTextures().grip });
+const CHROME = () => mat(0xd8dee6, 0.14, 0.96, { map: getTextures().brushed });
+const SATIN_STEEL = () => mat(0xc2cad4, 0.20, 0.94, { map: getTextures().brushed });
+const RAZOR_STEEL = () => mat(0xe8eef6, 0.09, 0.98);
+const FADE_STEEL = () => mat(0xffffff, 0.14, 0.94, { map: getTextures().fade });
+const BRASS = () => mat(0xd8b24c, 0.24, 0.92);
+const DARK_BORE = () => mat(0x08090b, 0.92, 0.08);
+const WOOD_FINE = () => mat(0x9a5628, 0.42, 0.04, { map: getTextures().wood });
+const WOOD_DARK = () => mat(0x6d3918, 0.48, 0.04, { map: getTextures().wood });
+const BAKELITE = () => mat(0xa84618, 0.38, 0.08, { map: getTextures().wood });
 const TRITIUM = () => mat(0x7dff9a, 0.2, 0, { emissive: 0x3dff6a, emissiveIntensity: 1.4 });
+const RED_DOT = () => mat(0xff3030, 0.1, 0, { emissive: 0xff2424, emissiveIntensity: 2.2 });
 
 // ---------------------------------------------------------------- RIFLE (AK-47)
 export function createRifle() {
@@ -363,7 +424,7 @@ export function createRifle() {
   gp.quadraticCurveTo(-0.068, -0.095, -0.050, -0.032);
   g.add(extrudeSide(gp, 0.034, 0.007, woodD));
 
-  // Tapered classic laminated wood buttstock + contoured steel buttplate
+  // Tapered classic laminated wood buttstock + contoured steel buttplate + sling swivel loop
   const st = new THREE.Shape();
   st.moveTo(-0.175, 0.032);
   st.lineTo(-0.485, 0.012);
@@ -372,6 +433,162 @@ export function createRifle() {
   st.closePath();
   g.add(extrudeSide(st, 0.042, 0.008, wood));
   g.add(bevelBox(0.044, 0.132, 0.016, 0.005, dark, 0, -0.053, 0.495));
+  const swivel = shadow(new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0025, 8, 16), dark));
+  swivel.rotation.y = Math.PI / 2; swivel.position.set(0, -0.105, 0.41); g.add(swivel);
+  // Stamped receiver magwell dimples + selector notch
+  g.add(bevelBox(0.059, 0.016, 0.042, 0.003, dark, 0, -0.016, -0.088));
+  g.add(cylX(0.005, 0.005, 0.064, chrome, 0, -0.022, 0.012, 10)); // trigger axis pin
+
+  return g;
+}
+
+// ---------------------------------------------------------------- RIFLE 2: M4A1 TACTICAL
+export function createM4A1() {
+  const g = new THREE.Group();
+  const metal = PARKERIZED();
+  const dark = GUNMETAL_DARK();
+  const poly = BLACK_POLY();
+  const stipple = STIPPLE_POLY();
+  const fde = FDE_POLY();
+  const chrome = CHROME();
+
+  // Sculpted AR-15 forged upper + lower receiver with flared magwell
+  const rec = new THREE.Shape();
+  rec.moveTo(0.16, 0.046);     // upper front
+  rec.lineTo(0.16, -0.032);    // magwell front
+  rec.lineTo(0.13, -0.052);
+  rec.lineTo(0.045, -0.052);   // magwell rear
+  rec.lineTo(0.035, -0.034);
+  rec.lineTo(-0.085, -0.034);
+  rec.lineTo(-0.145, -0.010);  // rear takedown lug
+  rec.lineTo(-0.145, 0.046);   // upper rear
+  rec.closePath();
+  g.add(extrudeSide(rec, 0.048, 0.005, metal));
+
+  // Brass deflector bump, forward assist plunger, ejection dust cover, T-charging handle, takedown pins
+  g.add(bevelBox(0.016, 0.024, 0.024, 0.004, dark, 0.028, 0.024, 0.038)); // brass deflector
+  const fa = cylZ(0.0085, 0.007, 0.036, dark, 0.028, 0.018, 0.078, 12); fa.rotation.y = 0.22; g.add(fa); // forward assist
+  g.add(bevelBox(0.008, 0.018, 0.072, 0.002, dark, 0.025, 0.022, -0.042)); // dust cover
+  g.add(bevelBox(0.006, 0.014, 0.052, 0.002, chrome, 0.024, 0.022, -0.040)); // bolt carrier peek
+  g.add(bevelBox(0.040, 0.012, 0.018, 0.003, dark, 0, 0.041, 0.152)); // T-charging handle
+  for (const pz of [-0.115, 0.112]) g.add(cylX(0.0045, 0.0045, 0.054, dark, 0, -0.008, pz, 12)); // takedown pins
+  g.add(bevelBox(0.008, 0.010, 0.022, 0.002, dark, -0.027, -0.004, 0.055)); // fire selector
+
+  // Full-length monolithic top notched MIL-STD-1913 Picatinny rail
+  addPicRail(g, 0, 0.051, 0.135, -0.42, 0.023, 0.009, dark, 0.013);
+
+  // Quad-rail free-float tactical handguard + barrel nut + tan FDE rail panels
+  g.add(cylZ(0.024, 0.024, 0.032, dark, 0, 0.014, -0.172, 18)); // delta ring / barrel nut
+  g.add(bevelBox(0.052, 0.056, 0.25, 0.010, metal, 0, 0.014, -0.31));
+  // Cooling vent holes along handguard
+  for (let i = 0; i < 6; i++) {
+    g.add(cylX(0.0055, 0.0055, 0.055, DARK_BORE(), 0, 0.014, -0.215 - i * 0.036, 10));
+  }
+  // Textured FDE tan side rail covers + bottom Picatinny rail
+  g.add(bevelBox(0.008, 0.022, 0.155, 0.003, fde, -0.028, 0.014, -0.305));
+  g.add(bevelBox(0.008, 0.022, 0.125, 0.003, fde, 0.028, 0.014, -0.285));
+  addPicRail(g, 0, -0.018, -0.20, -0.42, 0.020, 0.007, dark, 0.014);
+
+  // Side-mounted PEQ-15 Tactical Laser Aiming Module (tan FDE box + red laser emitter)
+  g.add(bevelBox(0.026, 0.022, 0.076, 0.004, fde, 0.036, 0.020, -0.375));
+  g.add(cylZ(0.0055, 0.0055, 0.010, dark, 0.038, 0.024, -0.416, 12));
+  g.add(cylZ(0.0032, 0.0032, 0.004, RED_DOT(), 0.038, 0.024, -0.421, 10));
+
+  // Angled Tactical Foregrip (AFG) under handguard
+  const afg = new THREE.Shape();
+  afg.moveTo(0.24, -0.020);
+  afg.lineTo(0.37, -0.020);
+  afg.lineTo(0.39, -0.048);
+  afg.lineTo(0.29, -0.068);
+  afg.lineTo(0.24, -0.036);
+  afg.closePath();
+  g.add(extrudeSide(afg, 0.028, 0.005, poly));
+
+  // SOCOM stepped heavy barrel + low-profile gas block + A2 Birdcage slotted flash hider
+  g.add(cylZ(0.011, 0.010, 0.25, metal, 0, 0.014, -0.535, 20));
+  g.add(cylZ(0.0135, 0.0135, 0.028, dark, 0, 0.014, -0.455, 16)); // gas block collar
+  g.add(cylZ(0.0135, 0.0135, 0.056, dark, 0, 0.014, -0.680, 18)); // A2 birdcage body
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    g.add(box(0.005, 0.005, 0.026, DARK_BORE(), Math.cos(a) * 0.012, 0.014 + Math.sin(a) * 0.012, -0.684));
+  }
+  g.add(cylZ(0.008, 0.008, 0.008, DARK_BORE(), 0, 0.014, -0.708, 14));
+  const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.014, -0.715); muzzle.name = 'muzzle';
+  g.add(muzzle);
+
+  // Flip-up backup iron front & rear sights
+  g.add(bevelBox(0.022, 0.026, 0.014, 0.002, dark, 0, 0.066, -0.415));
+  g.add(bevelBox(0.024, 0.014, 0.026, 0.002, dark, 0, 0.060, 0.115));
+
+  // EOTech EXPS3 Holographic Sight (aligned at y=0.090 for crisp red-dot ADS!)
+  const holo = new THREE.Group();
+  holo.add(bevelBox(0.044, 0.018, 0.092, 0.004, dark, 0, 0.064, -0.028)); // battery housing & base
+  // Protective aluminum hood (left/right walls + top bridge)
+  holo.add(bevelBox(0.006, 0.044, 0.066, 0.002, metal, -0.021, 0.092, -0.022));
+  holo.add(bevelBox(0.006, 0.044, 0.066, 0.002, metal, 0.021, 0.092, -0.022));
+  holo.add(bevelBox(0.048, 0.006, 0.066, 0.002, metal, 0, 0.113, -0.022));
+  // Tinted holographic glass lens + crisp floating red dot reticle
+  const holoGlass = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.036, 0.034),
+    mat(0x203a48, 0.05, 0.3, { transparent: true, opacity: 0.24, side: THREE.DoubleSide }),
+  );
+  holoGlass.position.set(0, 0.091, -0.022);
+  holo.add(holoGlass);
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0018, 12), RED_DOT());
+  dot.position.set(0, 0.091, -0.021);
+  holo.add(dot);
+  const ringRet = new THREE.Mesh(new THREE.RingGeometry(0.0055, 0.0068, 20), RED_DOT());
+  ringRet.position.set(0, 0.091, -0.021);
+  holo.add(ringRet);
+  g.add(holo);
+
+  // Curved 30-rd Polymer PMAG with translucent window showing gleaming brass 5.56 rounds!
+  const mag = new THREE.Group(); mag.name = 'mag';
+  const pm = new THREE.Shape();
+  pm.moveTo(0.052, -0.044);
+  pm.lineTo(0.122, -0.044);
+  pm.quadraticCurveTo(0.132, -0.140, 0.160, -0.215);
+  pm.lineTo(0.092, -0.228);
+  pm.quadraticCurveTo(0.064, -0.145, 0.052, -0.044);
+  mag.add(extrudeSide(pm, 0.028, 0.004, fde));
+  // Window cutout + visible brass rounds inside mag
+  for (let i = 0; i < 4; i++) {
+    mag.add(cylX(0.0045, 0.0045, 0.030, BRASS(), 0, -0.105 - i * 0.013, -0.102 - i * 0.003, 10));
+  }
+  const mbp = bevelBox(0.032, 0.012, 0.074, 0.003, dark, 0, -0.224, -0.126);
+  mbp.rotation.x = 0.20; mag.add(mbp);
+  g.add(mag);
+
+  // Trigger guard + trigger + ergonomic stippled Magpul MOE pistol grip
+  const tg = new THREE.Shape();
+  tg.moveTo(0.042, -0.034); tg.lineTo(0.042, -0.074); tg.lineTo(-0.036, -0.074); tg.lineTo(-0.044, -0.034);
+  tg.lineTo(-0.034, -0.034); tg.lineTo(-0.028, -0.066); tg.lineTo(0.034, -0.066); tg.lineTo(0.034, -0.034); tg.closePath();
+  g.add(extrudeSide(tg, 0.014, 0.002, dark));
+  const trig = box(0.005, 0.024, 0.007, chrome, 0, -0.050, 0.002); trig.rotation.x = 0.25; g.add(trig);
+
+  const gp = new THREE.Shape();
+  gp.moveTo(-0.038, -0.030);
+  gp.lineTo(-0.092, -0.026);
+  gp.quadraticCurveTo(-0.118, -0.092, -0.130, -0.146);
+  gp.lineTo(-0.080, -0.154);
+  gp.quadraticCurveTo(-0.060, -0.094, -0.038, -0.030);
+  g.add(extrudeSide(gp, 0.032, 0.006, stipple));
+
+  // Buffer tube + castle nut + collapsible SOPMOD / Crane tactical buttstock
+  g.add(cylZ(0.016, 0.016, 0.25, metal, 0, 0.018, 0.26, 18));
+  g.add(cylZ(0.020, 0.020, 0.016, dark, 0, 0.018, 0.155, 16)); // castle nut
+  const cs = new THREE.Shape();
+  cs.moveTo(-0.22, 0.036);
+  cs.lineTo(-0.44, 0.036);
+  cs.lineTo(-0.45, -0.105);
+  cs.lineTo(-0.36, -0.105);
+  cs.lineTo(-0.24, -0.022);
+  cs.closePath();
+  g.add(extrudeSide(cs, 0.044, 0.007, poly));
+  // Crane stock cheek battery tubes on both sides + thick rubber buttpad
+  g.add(cylZ(0.016, 0.015, 0.19, fde, -0.022, 0.014, 0.34, 14));
+  g.add(cylZ(0.016, 0.015, 0.19, fde, 0.022, 0.014, 0.34, 14));
+  g.add(bevelBox(0.048, 0.142, 0.018, 0.005, dark, 0, -0.034, 0.454));
 
   return g;
 }
@@ -434,11 +651,90 @@ export function createGlock() {
   // Stippled side grip inserts
   const panel = bevelBox(0.0305, 0.072, 0.036, 0.003, stipple, 0, -0.068, 0.068);
   panel.rotation.x = -0.25; g.add(panel);
-  // Extended tactical magazine baseplate
+  // Extended tactical magazine baseplate + slide stop + compact underbarrel SureFire tactical light
   const magBase = bevelBox(0.032, 0.018, 0.056, 0.004, dark, 0, -0.125, 0.082);
   magBase.rotation.x = -0.25; g.add(magBase);
+  g.add(bevelBox(0.005, 0.006, 0.022, 0.001, dark, -0.016, 0.016, 0.012)); // slide stop lever
+  // Compact tactical weapon light mounted on underbarrel rail
+  g.add(bevelBox(0.026, 0.020, 0.052, 0.004, dark, 0, -0.014, -0.068));
+  g.add(cylZ(0.011, 0.010, 0.032, GUNMETAL(), 0, -0.015, -0.098, 16));
+  const wlLens = new THREE.Mesh(new THREE.CircleGeometry(0.0085, 16), mat(0xd8ecff, 0.05, 0.9, { emissive: 0x88ccff, emissiveIntensity: 0.45 }));
+  wlLens.position.set(0, -0.015, -0.115); wlLens.rotation.y = Math.PI; g.add(wlLens);
 
   const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.031, -0.112); muzzle.name = 'muzzle';
+  g.add(muzzle);
+  return g;
+}
+
+// ---------------------------------------------------------------- PISTOL 2: DESERT EAGLE .50 AE
+export function createDeagle() {
+  const g = new THREE.Group();
+  const steel = SATIN_STEEL();
+  const chrome = CHROME();
+  const dark = GUNMETAL_DARK();
+  const rubber = STIPPLE_POLY();
+
+  // Iconic heavy beveled triangular-fluted stationary barrel shroud
+  const bShape = new THREE.Shape();
+  bShape.moveTo(0.145, 0.014);   // front muzzle bottom
+  bShape.lineTo(0.145, 0.054);   // front muzzle top
+  bShape.lineTo(-0.015, 0.054);  // rear of fixed barrel hood
+  bShape.lineTo(-0.015, 0.014);
+  bShape.closePath();
+  g.add(extrudeSide(bShape, 0.036, 0.006, steel));
+  // Fluted side relief cuts along barrel + top Weaver rail slots
+  g.add(bevelBox(0.038, 0.009, 0.11, 0.002, dark, 0, 0.042, -0.072));
+  addPicRail(g, 0, 0.057, -0.02, -0.135, 0.020, 0.006, dark, 0.016);
+  // Massive .50 AE hollow bore + recessed muzzle crown
+  g.add(cylZ(0.011, 0.011, 0.008, chrome, 0, 0.035, -0.147, 18));
+  g.add(cylZ(0.0082, 0.0082, 0.006, DARK_BORE(), 0, 0.035, -0.150, 16));
+
+  // Heavy reciprocating scalloped rear slide + angled serrations + ambidextrous wing safety
+  g.add(bevelBox(0.037, 0.040, 0.115, 0.006, steel, 0, 0.034, 0.052));
+  g.add(bevelBox(0.018, 0.014, 0.042, 0.002, dark, 0.010, 0.046, -0.004)); // ejection port
+  for (let i = 0; i < 6; i++) {
+    const s = box(0.039, 0.028, 0.003, dark, 0, 0.034, 0.062 + i * 0.0065);
+    s.rotation.x = 0.18; g.add(s);
+  }
+  // Ambidextrous safety wings + exposed spurred hammer
+  g.add(bevelBox(0.044, 0.010, 0.022, 0.002, dark, 0, 0.042, 0.095));
+  const hammer = bevelBox(0.010, 0.024, 0.018, 0.003, chrome, 0, 0.038, 0.114);
+  hammer.rotation.x = 0.55; g.add(hammer);
+
+  // High-contrast combat sights (aligned at y=0.062 for ADS)
+  g.add(bevelBox(0.007, 0.011, 0.014, 0.002, dark, 0, 0.060, -0.136));
+  g.add(box(0.0035, 0.0035, 0.003, RED_DOT(), 0, 0.062, -0.128));
+  g.add(bevelBox(0.028, 0.011, 0.012, 0.002, dark, 0, 0.060, 0.098));
+  g.add(box(0.0032, 0.0032, 0.003, TRITIUM(), -0.0085, 0.062, 0.104));
+  g.add(box(0.0032, 0.0032, 0.003, TRITIUM(), 0.0085, 0.062, 0.104));
+
+  // Heavy lower steel dust-cover frame + extended beavertail
+  g.add(bevelBox(0.033, 0.024, 0.245, 0.005, steel, 0, 0.005, -0.015));
+  // Angular Desert Eagle combat trigger guard + grooved trigger
+  const tg = new THREE.Shape();
+  tg.moveTo(0.058, -0.004); tg.lineTo(0.052, -0.044); tg.lineTo(-0.016, -0.044); tg.lineTo(-0.022, -0.004);
+  tg.lineTo(-0.013, -0.004); tg.lineTo(-0.009, -0.036); tg.lineTo(0.044, -0.036); tg.lineTo(0.048, -0.004); tg.closePath();
+  g.add(extrudeSide(tg, 0.016, 0.003, steel));
+  const trig = box(0.006, 0.024, 0.008, dark, 0, -0.018, -0.008); trig.rotation.x = 0.22; g.add(trig);
+
+  // Heavy wraparound ergonomic black rubber grip + steel mag baseplate
+  const gp = new THREE.Shape();
+  gp.moveTo(-0.016, 0.008);
+  gp.lineTo(-0.115, 0.012); // long Desert Eagle beavertail
+  gp.quadraticCurveTo(-0.092, -0.012, -0.098, -0.042);
+  gp.lineTo(-0.122, -0.132);
+  gp.lineTo(-0.058, -0.142);
+  gp.quadraticCurveTo(-0.040, -0.088, -0.016, -0.022);
+  gp.closePath();
+  g.add(extrudeSide(gp, 0.035, 0.007, rubber));
+  // Finger grooves on front strap
+  for (let i = 0; i < 3; i++) {
+    g.add(cylX(0.006, 0.006, 0.033, rubber, 0, -0.052 - i * 0.024, 0.044 + i * 0.008, 10));
+  }
+  const magBase = bevelBox(0.036, 0.016, 0.068, 0.004, dark, 0, -0.142, 0.092);
+  magBase.rotation.x = -0.22; g.add(magBase);
+
+  const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.035, -0.155); muzzle.name = 'muzzle';
   g.add(muzzle);
   return g;
 }
@@ -502,12 +798,67 @@ export function createKnife() {
   }
   for (const bz of [0.042, 0.092]) g.add(cylX(0.0035, 0.0035, 0.026, CHROME(), 0, 0.003, bz, 10));
 
-  // Beveled steel glass-breaker pommel
+  // Beveled steel glass-breaker pommel + lanyard ring
   const pom = cylZ(0.017, 0.010, 0.024, guardMat, 0, 0.003, 0.140, 16);
   pom.scale.set(0.8, 1.0, 1.15);
   g.add(pom);
 
   const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0, -0.22); muzzle.name = 'muzzle';
+  g.add(muzzle);
+  return g;
+}
+
+// ---------------------------------------------------------------- MELEE 2: KARAMBIT FADE
+export function createKarambit() {
+  const g = new THREE.Group();
+  const bladeMat = FADE_STEEL();
+  const edgeSteel = RAZOR_STEEL();
+  const carbon = CARBON_FIBER();
+  const metal = GUNMETAL();
+  const chrome = CHROME();
+
+  // Sweeping curved hawkbill crescent blade (points forward & curves fiercely downward!)
+  const bs = new THREE.Shape();
+  bs.moveTo(0.005, -0.012);
+  bs.quadraticCurveTo(0.095, -0.016, 0.165, -0.088); // razor curved claw tip
+  bs.quadraticCurveTo(0.125, -0.002, 0.068, 0.022);  // sweeping outer spine arch
+  bs.quadraticCurveTo(0.035, 0.026, 0.002, 0.020);
+  bs.closePath();
+  g.add(extrudeSide(bs, 0.0055, 0.0016, bladeMat));
+
+  // Mirror-polished inner curved razor bevel
+  const es = new THREE.Shape();
+  es.moveTo(0.012, -0.013);
+  es.quadraticCurveTo(0.096, -0.018, 0.166, -0.089);
+  es.quadraticCurveTo(0.092, -0.006, 0.012, -0.005);
+  es.closePath();
+  g.add(extrudeSide(es, 0.0064, 0.0007, edgeSteel));
+
+  // Curved steel full-tang spine + contoured carbon-fiber ergonomic grip with finger grooves
+  const hs = new THREE.Shape();
+  hs.moveTo(0.006, 0.021);
+  hs.quadraticCurveTo(-0.048, 0.026, -0.105, 0.004);  // arched backstrap
+  hs.lineTo(-0.118, -0.020);
+  hs.quadraticCurveTo(-0.088, -0.010, -0.072, -0.022); // finger groove 3
+  hs.quadraticCurveTo(-0.056, -0.008, -0.040, -0.020); // finger groove 2
+  hs.quadraticCurveTo(-0.024, -0.006, -0.008, -0.022); // finger guard choil
+  hs.lineTo(0.008, -0.012);
+  hs.closePath();
+  g.add(extrudeSide(hs, 0.010, 0.002, metal));        // exposed full-tang steel core
+  g.add(extrudeSide(hs, 0.018, 0.004, carbon));       // contoured carbon-fiber handle scales
+
+  // Machined titanium pivot bolt + handle scale torx screws
+  g.add(cylX(0.0065, 0.0065, 0.021, chrome, 0, 0.005, -0.004, 14));
+  g.add(cylX(0.0038, 0.0038, 0.020, chrome, 0, 0.006, 0.042, 12));
+  g.add(cylX(0.0038, 0.0038, 0.020, chrome, 0, 0.000, 0.082, 12));
+
+  // Iconic open circular Karambit pommel finger safety ring
+  const ring = shadow(new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.0055, 12, 28), metal));
+  ring.rotation.y = Math.PI / 2;
+  ring.position.set(0, -0.014, 0.128);
+  g.add(ring);
+
+  const muzzle = new THREE.Object3D(); muzzle.position.set(0, -0.04, -0.17); muzzle.name = 'muzzle';
   g.add(muzzle);
   return g;
 }
@@ -597,11 +948,12 @@ export function createSniper() {
   g.add(cylZ(0.009, 0.008, 0.026, BLACK_POLY(), 0.022, -0.060, -0.225, 12));
   g.add(cylZ(0.009, 0.008, 0.026, BLACK_POLY(), -0.022, -0.060, -0.225, 12));
 
-  // Precision optical riflescope on Picatinny rail + twin cantilever mounts
+  // Precision optical riflescope on real notched Picatinny rail + twin cantilever mounts + rear monopod
   const scopeMat = mat(0x282d35, 0.26, 0.78);
   const scope = new THREE.Group(); scope.name = 'scope';
-  // Top Picatinny rail + scope rings
-  g.add(bevelBox(0.024, 0.010, 0.22, 0.002, dark, 0, 0.039, -0.025));
+  // Top notched Picatinny rail + scope rings + rear adjustable monopod leg
+  addPicRail(g, 0, 0.040, 0.09, -0.14, 0.024, 0.009, dark, 0.014);
+  g.add(cylY(0.008, 0.009, 0.048, dark, 0, -0.132, 0.425, 12)); // rear monopod foot
   for (const rz of [-0.085, 0.065]) {
     scope.add(bevelBox(0.022, 0.034, 0.024, 0.003, dark, 0, -0.024, rz));
     scope.add(cylZ(0.023, 0.023, 0.024, metal, 0, 0, rz, 20));
@@ -640,7 +992,164 @@ export function createSniper() {
   return g;
 }
 
-export const WEAPON_BUILDERS = { rifle: createRifle, glock: createGlock, knife: createKnife, sniper: createSniper };
+// ---------------------------------------------------------------- SNIPER 2: BARRETT M82 .50 BMG
+export function createBarrett() {
+  const g = new THREE.Group();
+  const steel = PARKERIZED();
+  const metal = GUNMETAL();
+  const dark = GUNMETAL_DARK();
+  const poly = BLACK_POLY();
+  const stipple = STIPPLE_POLY();
+  const chrome = CHROME();
+
+  // Iconic angular two-piece slab-sided steel anti-materiel upper + lower receiver
+  const up = new THREE.Shape();
+  up.moveTo(0.42, 0.044);     // front upper receiver
+  up.lineTo(0.42, -0.018);
+  up.lineTo(-0.46, -0.018);   // long monolithic rear stock/receiver tail
+  up.lineTo(-0.46, 0.044);
+  up.closePath();
+  g.add(extrudeSide(up, 0.062, 0.005, steel));
+
+  // Lower receiver housing (magwell + trigger group + buttstock underframe)
+  const lo = new THREE.Shape();
+  lo.moveTo(0.32, -0.014);
+  lo.lineTo(0.28, -0.056);
+  lo.lineTo(-0.08, -0.056);
+  lo.lineTo(-0.14, -0.036);
+  lo.lineTo(-0.46, -0.095);   // sloped lower stock heel
+  lo.lineTo(-0.46, -0.014);
+  lo.closePath();
+  g.add(extrudeSide(lo, 0.054, 0.005, dark));
+
+  // Side receiver rivets, ejection port, bolt handle, heavy rubber recoil pad, and rear monopod
+  for (const rz of [-0.36, -0.22, -0.04, 0.14, 0.30]) {
+    g.add(cylX(0.004, 0.004, 0.066, dark, 0, 0.010, rz, 10));
+  }
+  g.add(bevelBox(0.010, 0.022, 0.125, 0.002, chrome, 0.030, 0.016, -0.02)); // ejection port
+  g.add(cylX(0.006, 0.006, 0.048, dark, 0.046, 0.016, -0.04, 12)); // charging handle
+  g.add(bevelBox(0.062, 0.144, 0.030, 0.006, poly, 0, -0.026, 0.475)); // heavy Sorbothane recoil pad
+  g.add(cylY(0.010, 0.012, 0.055, dark, 0, -0.105, 0.415, 12)); // rear monopod leg
+
+  // Full-length notched top Picatinny rail + signature Barrett side carry handle
+  addPicRail(g, 0, 0.050, 0.22, -0.40, 0.026, 0.010, dark, 0.015);
+  // Folding carry handle on right side
+  g.add(cylZ(0.007, 0.007, 0.14, poly, 0.048, 0.038, -0.24, 12));
+  g.add(box(0.024, 0.008, 0.010, dark, 0.038, 0.038, -0.17));
+  g.add(box(0.024, 0.008, 0.010, dark, 0.038, 0.038, -0.31));
+
+  // Heavy deeply fluted .50 BMG barrel + recoil collar
+  g.add(cylZ(0.024, 0.022, 0.065, dark, 0, 0.014, -0.45, 20)); // barrel bushing
+  g.add(cylZ(0.019, 0.0155, 0.56, metal, 0, 0.014, -0.71, 24));
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    g.add(cylZ(0.0036, 0.0036, 0.44, dark, Math.cos(a) * 0.016, 0.014 + Math.sin(a) * 0.016, -0.68, 8));
+  }
+
+  // Iconic massive Barrett M82 dual-chamber arrowhead / V-shaped tank muzzle brake!
+  const vShape = new THREE.Shape();
+  vShape.moveTo(-0.022, 0.0);     // rear barrel collar left
+  vShape.lineTo(-0.044, -0.055);  // rear swept wing left
+  vShape.lineTo(-0.036, -0.140);  // front tapered face left
+  vShape.lineTo(0.036, -0.140);   // front tapered face right
+  vShape.lineTo(0.044, -0.055);   // rear swept wing right
+  vShape.lineTo(0.022, 0.0);      // rear barrel collar right
+  vShape.closePath();
+  const vGeo = new THREE.ExtrudeGeometry(vShape, { depth: 0.034, bevelEnabled: true, bevelThickness: 0.004, bevelSize: 0.003, bevelSegments: 2 });
+  vGeo.rotateX(Math.PI / 2);
+  vGeo.translate(0, 0.031, -0.965);
+  g.add(shadow(new THREE.Mesh(vGeo, dark)));
+  // Twin recessed side blast baffle ports
+  for (const bz of [-1.015, -1.072]) {
+    g.add(box(0.088, 0.022, 0.022, DARK_BORE(), 0, 0.014, bz));
+  }
+  g.add(cylZ(0.012, 0.012, 0.010, DARK_BORE(), 0, 0.014, -1.106, 16));
+  const muzzle = new THREE.Object3D(); muzzle.position.set(0, 0.014, -1.115); muzzle.name = 'muzzle';
+  g.add(muzzle);
+
+  // Oversized angled 10-round .50 BMG stamped steel box magazine
+  const mag = new THREE.Group(); mag.name = 'mag';
+  const bm = new THREE.Shape();
+  bm.moveTo(0.055, -0.048);
+  bm.lineTo(0.205, -0.048);
+  bm.lineTo(0.220, -0.185);
+  bm.lineTo(0.068, -0.172);
+  bm.closePath();
+  mag.add(extrudeSide(bm, 0.042, 0.005, dark));
+  // Vertical stamping ribs on .50 cal magazine
+  for (const rz of [-0.105, -0.145, -0.180]) {
+    mag.add(box(0.046, 0.105, 0.008, metal, 0, -0.115, rz));
+  }
+  const mbp = bevelBox(0.046, 0.012, 0.158, 0.003, metal, 0, -0.180, -0.142);
+  mbp.rotation.x = 0.08; mag.add(mbp);
+  g.add(mag);
+
+  // Oversized trigger guard + M16-style stippled ergonomic pistol grip
+  const tg = new THREE.Shape();
+  tg.moveTo(0.045, -0.048); tg.lineTo(0.045, -0.090); tg.lineTo(-0.045, -0.090); tg.lineTo(-0.052, -0.048);
+  tg.lineTo(-0.042, -0.048); tg.lineTo(-0.036, -0.080); tg.lineTo(0.036, -0.080); tg.lineTo(0.036, -0.048); tg.closePath();
+  g.add(extrudeSide(tg, 0.016, 0.002, dark));
+  const trig = box(0.006, 0.026, 0.008, chrome, 0, -0.066, 0.002); trig.rotation.x = 0.24; g.add(trig);
+
+  const gp = new THREE.Shape();
+  gp.moveTo(-0.046, -0.045);
+  gp.lineTo(-0.102, -0.042);
+  gp.quadraticCurveTo(-0.132, -0.112, -0.146, -0.168);
+  gp.lineTo(-0.094, -0.176);
+  gp.quadraticCurveTo(-0.070, -0.110, -0.046, -0.045);
+  g.add(extrudeSide(gp, 0.035, 0.006, stipple));
+
+  // Heavy-duty folded twin-leg bipod under front receiver
+  g.add(bevelBox(0.062, 0.028, 0.046, 0.004, dark, 0, -0.032, -0.38));
+  g.add(cylZ(0.0075, 0.007, 0.28, metal, 0.030, -0.038, -0.24, 12));
+  g.add(cylZ(0.0075, 0.007, 0.28, metal, -0.030, -0.038, -0.24, 12));
+  g.add(bevelBox(0.018, 0.022, 0.028, 0.003, dark, 0.030, -0.038, -0.095)); // spiked feet
+  g.add(bevelBox(0.018, 0.022, 0.028, 0.003, dark, -0.030, -0.038, -0.095));
+
+  // Massive high-magnification long-range scope on heavy 3-bolt tactical rings
+  const scopeMat = mat(0x232830, 0.24, 0.80);
+  const scope = new THREE.Group(); scope.name = 'scope';
+  for (const rz of [-0.11, 0.06]) {
+    scope.add(bevelBox(0.028, 0.042, 0.032, 0.004, dark, 0, -0.028, rz));
+    scope.add(cylZ(0.026, 0.026, 0.030, metal, 0, 0, rz, 22));
+  }
+  scope.add(cylZ(0.021, 0.021, 0.34, scopeMat, 0, 0, -0.01, 24));
+  scope.add(cylZ(0.036, 0.021, 0.095, scopeMat, 0, 0, -0.22, 24));
+  scope.add(cylZ(0.0365, 0.0365, 0.085, scopeMat, 0, 0, -0.31, 24)); // long anti-glare sunshade
+  scope.add(cylZ(0.038, 0.038, 0.012, dark, 0, 0, -0.352, 24));
+  scope.add(cylZ(0.027, 0.021, 0.072, scopeMat, 0, 0, 0.19, 24));
+  scope.add(cylZ(0.028, 0.028, 0.018, poly, 0, 0, 0.225, 24));
+  // Oversized tactical elevation/windage/parallax turrets
+  scope.add(cylY(0.016, 0.016, 0.038, dark, 0, 0.034, -0.02, 20));
+  scope.add(cylY(0.0165, 0.0165, 0.005, chrome, 0, 0.024, -0.02, 20));
+  scope.add(cylX(0.015, 0.015, 0.036, dark, 0.033, 0, -0.02, 20));
+  scope.add(cylX(0.013, 0.013, 0.026, dark, -0.029, 0, -0.02, 18));
+  const fLens = new THREE.Mesh(
+    new THREE.CircleGeometry(0.034, 24),
+    mat(0x2a66b8, 0.04, 0.95, { emissive: 0x16427a, emissiveIntensity: 0.7 }),
+  );
+  fLens.position.z = -0.354; fLens.rotation.y = Math.PI; scope.add(fLens);
+  const rLens = new THREE.Mesh(
+    new THREE.CircleGeometry(0.024, 24),
+    mat(0x20806a, 0.04, 0.95, { emissive: 0x0e4a3c, emissiveIntensity: 0.6 }),
+  );
+  rLens.position.z = 0.235; scope.add(rLens);
+
+  scope.position.set(0, 0.095, -0.01);
+  g.add(scope);
+  return g;
+}
+
+export const WEAPON_BUILDERS = {
+  rifle: createRifle,
+  m4a1: createM4A1,
+  glock: createGlock,
+  deagle: createDeagle,
+  knife: createKnife,
+  karambit: createKarambit,
+  sniper: createSniper,
+  barrett: createBarrett,
+};
 
 // ---------------------------------------------------------------- CHARACTERS (5 Sculpted Tactical Operators)
 export const SKINS = {
@@ -834,10 +1343,14 @@ export function createCharacter(skinKey = 'viper') {
 }
 
 const ARM_POSES = {
-  rifle:  { r: [0.46, 0.04, -0.28], re: [0.88, 0, 0], l: [1.08, -0.06, 0.58], le: [0.28, 0, 0], gun: [0.11, 0.36, -0.40] },
-  sniper: { r: [0.46, 0.04, -0.28], re: [0.88, 0, 0], l: [1.12, -0.06, 0.60], le: [0.24, 0, 0], gun: [0.11, 0.36, -0.45] },
-  glock:  { r: [1.16, 0.0, -0.40],  re: [0.22, 0, 0], l: [1.16, 0.0, 0.44],   le: [0.22, 0, 0], gun: [0.02, 0.39, -0.58] },
-  knife:  { r: [0.75, 0.0, -0.10],  re: [0.75, 0, 0], l: [0.25, 0.0, 0.14],   le: [0.55, 0, 0], gun: [0.20, 0.28, -0.46] },
+  rifle:    { r: [0.46, 0.04, -0.28], re: [0.88, 0, 0], l: [1.08, -0.06, 0.58], le: [0.28, 0, 0], gun: [0.11, 0.36, -0.40] },
+  m4a1:     { r: [0.46, 0.04, -0.28], re: [0.88, 0, 0], l: [1.08, -0.06, 0.58], le: [0.28, 0, 0], gun: [0.11, 0.36, -0.40] },
+  sniper:   { r: [0.46, 0.04, -0.28], re: [0.88, 0, 0], l: [1.12, -0.06, 0.60], le: [0.24, 0, 0], gun: [0.11, 0.36, -0.45] },
+  barrett:  { r: [0.44, 0.04, -0.28], re: [0.90, 0, 0], l: [1.14, -0.06, 0.60], le: [0.22, 0, 0], gun: [0.11, 0.36, -0.46] },
+  glock:    { r: [1.16, 0.0, -0.40],  re: [0.22, 0, 0], l: [1.16, 0.0, 0.44],   le: [0.22, 0, 0], gun: [0.02, 0.39, -0.58] },
+  deagle:   { r: [1.14, 0.0, -0.40],  re: [0.22, 0, 0], l: [1.14, 0.0, 0.44],   le: [0.22, 0, 0], gun: [0.02, 0.39, -0.56] },
+  knife:    { r: [0.75, 0.0, -0.10],  re: [0.75, 0, 0], l: [0.25, 0.0, 0.14],   le: [0.55, 0, 0], gun: [0.20, 0.28, -0.46] },
+  karambit: { r: [0.78, 0.0, -0.12],  re: [0.72, 0, 0], l: [0.25, 0.0, 0.14],   le: [0.55, 0, 0], gun: [0.20, 0.28, -0.46] },
 };
 
 export function setCharacterWeapon(char, key) {
@@ -845,7 +1358,7 @@ export function setCharacterWeapon(char, key) {
   if (u.weaponKey === key) return;
   if (u.weapon) u.gunMount.remove(u.weapon);
   const w = WEAPON_BUILDERS[key] ? WEAPON_BUILDERS[key]() : createRifle();
-  if (key === 'knife') w.rotation.x = 0.3;
+  if (key === 'knife' || key === 'karambit') w.rotation.x = 0.3;
   u.gunMount.add(w);
   u.weapon = w; u.weaponKey = key;
   const p = ARM_POSES[key] || ARM_POSES.rifle;
@@ -915,14 +1428,26 @@ export function createViewModel(key, skinKey = 'viper') {
   if (key === 'rifle') {
     root.add(fpArm(0.004, -0.095, 0.095, 0.28, 0.08, 0, false));
     root.add(fpArm(-0.014, -0.030, -0.295, 0.14, -0.52, 0.32, true));
+  } else if (key === 'm4a1') {
+    root.add(fpArm(0.004, -0.092, 0.088, 0.28, 0.08, 0, false));
+    root.add(fpArm(-0.012, -0.046, -0.305, 0.14, -0.52, 0.30, true));
   } else if (key === 'sniper') {
     root.add(fpArm(0.004, -0.095, 0.132, 0.32, 0.08, 0, false));
     root.add(fpArm(-0.014, -0.052, -0.325, 0.14, -0.50, 0.30, true));
+  } else if (key === 'barrett') {
+    root.add(fpArm(0.004, -0.112, 0.098, 0.30, 0.08, 0, false));
+    root.add(fpArm(-0.016, -0.046, -0.330, 0.14, -0.50, 0.30, true));
   } else if (key === 'glock') {
     root.add(fpArm(0.004, -0.064, 0.068, 0.24, 0.12, 0, false));
     root.add(fpArm(-0.026, -0.072, 0.056, 0.22, -0.45, 0.38, true));
+  } else if (key === 'deagle') {
+    root.add(fpArm(0.004, -0.074, 0.078, 0.24, 0.12, 0, false));
+    root.add(fpArm(-0.028, -0.082, 0.066, 0.22, -0.45, 0.38, true));
   } else if (key === 'knife') {
     root.add(fpArm(0.002, 0.002, 0.072, 0.10, 0.06, 0, false));
+  } else if (key === 'karambit') {
+    gun.rotation.set(0.18, 0.18, -0.25);
+    root.add(fpArm(0.004, -0.002, 0.068, 0.14, 0.12, -0.15, false));
   }
 
   root.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });

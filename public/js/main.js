@@ -1,10 +1,10 @@
 // Main menu, 3D showcase, settings, lobby browser/room, and match lifecycle
 import * as THREE from '../vendor/three.module.min.js';
-import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS, makeEnvMap } from './models.js?v=7';
-import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=7';
-import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js?v=7';
-import { Game, escapeHtml } from './game.js?v=7';
-import * as SFX from './audio.js?v=7';
+import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS, makeEnvMap } from './models.js?v=8';
+import { WEAPONS, WEAPON_ORDER, WEAPON_CATEGORIES } from './weapons.js?v=8';
+import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js?v=8';
+import { Game, escapeHtml } from './game.js?v=8';
+import * as SFX from './audio.js?v=8';
 
 window.__GB_BOOTED = true;
 const $ = (id) => document.getElementById(id);
@@ -244,7 +244,12 @@ class MenuShowcase {
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z) || 1;
-    const scale = (weaponKey === 'glock' ? 0.92 : weaponKey === 'knife' ? 1.08 : 1.45) / maxDim;
+    const scale = (
+      weaponKey === 'glock' || weaponKey === 'deagle' ? 0.92
+      : weaponKey === 'knife' || weaponKey === 'karambit' ? 1.05
+      : weaponKey === 'barrett' ? 1.52
+      : 1.45
+    ) / maxDim;
     g.position.sub(center);
     const wrap = new THREE.Group();
     wrap.add(g);
@@ -372,11 +377,36 @@ function renderOperators() {
 renderOperators();
 
 // ------------------------------------------------------------------ Armory Screen
+let activeArmoryCat = 'All';
 function renderArmory() {
+  const tabs = $('armory-tabs');
+  if (tabs) {
+    tabs.innerHTML = '';
+    for (const cat of ['All', ...WEAPON_CATEGORIES]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'atab' + (activeArmoryCat === cat ? ' active' : '');
+      btn.textContent = cat;
+      btn.onclick = () => {
+        SFX.initAudio(); SFX.playUI();
+        activeArmoryCat = cat;
+        if (cat !== 'All' && WEAPONS[activeWeaponPreview]?.category !== cat) {
+          const first = WEAPON_ORDER.find((k) => WEAPONS[k].category === cat);
+          if (first) {
+            activeWeaponPreview = first;
+            showcase.setWeapon(first);
+          }
+        }
+        renderArmory();
+      };
+      tabs.appendChild(btn);
+    }
+  }
   const list = $('weapon-list');
   list.innerHTML = '';
   for (const key of WEAPON_ORDER) {
     const w = WEAPONS[key];
+    if (activeArmoryCat !== 'All' && w.category !== activeArmoryCat) continue;
     const card = document.createElement('div');
     card.className = 'card' + (activeWeaponPreview === key ? ' selected' : '');
     const magText = w.melee ? 'Melee' : `${w.mag} / ${w.reserve}`;

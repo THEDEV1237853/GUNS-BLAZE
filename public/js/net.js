@@ -1,7 +1,7 @@
 // Networking: WebSocket client + P2P lobbies + offline LocalServer (practice vs bots) with the same protocol
 import * as THREE from '../vendor/three.module.min.js';
-import { stepBody, STAND_HEIGHT } from './physics.js?v=7';
-import { SKINS } from './models.js?v=7';
+import { stepBody, STAND_HEIGHT } from './physics.js?v=8';
+import { SKINS } from './models.js?v=8';
 
 class Emitter {
   constructor() { this.handlers = new Map(); }
@@ -86,7 +86,16 @@ const PEER_OPTS = {
   },
 };
 const P2P_PREFIX = 'gunsblaze-room-';
-const P2P_WEAPONS = { rifle: { damage: 28, head: 2.2, interval: 0.1 }, glock: { damage: 24, head: 2.0, interval: 0.14 }, sniper: { damage: 100, head: 2.5, interval: 1.3 }, knife: { damage: 55, head: 1.0, interval: 0.45 } };
+const P2P_WEAPONS = {
+  rifle: { damage: 28, head: 2.2, interval: 0.10 },
+  m4a1: { damage: 24, head: 2.1, interval: 0.085 },
+  glock: { damage: 24, head: 2.0, interval: 0.14 },
+  deagle: { damage: 54, head: 2.2, interval: 0.34 },
+  knife: { damage: 55, head: 1.0, interval: 0.45 },
+  karambit: { damage: 48, head: 1.0, interval: 0.32 },
+  sniper: { damage: 100, head: 2.5, interval: 1.30 },
+  barrett: { damage: 120, head: 2.5, interval: 0.95 },
+};
 
 export class PeerHostNet extends Emitter {
   constructor() {
@@ -179,7 +188,7 @@ export class PeerHostNet extends Emitter {
         }
         break;
       case 'state':
-        if (this.lobby.status === 'playing') c.state = [+m.x || 0, +m.y || 0, +m.z || 0, +m.ry || 0, +m.px || 0, String(m.w || 'rifle').slice(0, 8), m.m ? 1 : 0, m.c ? 1 : 0];
+        if (this.lobby.status === 'playing') c.state = [+m.x || 0, +m.y || 0, +m.z || 0, +m.ry || 0, +m.px || 0, String(m.w || 'rifle').slice(0, 12), m.m ? 1 : 0, m.c ? 1 : 0];
         break;
       case 'shot':
         if (this.lobby.status === 'playing' && c.alive) this.broadcast({ t: 'shot', id, w: m.w, o: m.o, e: m.e }, id);
@@ -288,7 +297,15 @@ export class PeerGuestNet extends Emitter {
 
 // ---------------------------------------------------------------------------
 const BOT_NAMES = ['Havoc', 'Reaper', 'Nomad', 'Specter', 'Talon', 'Raptor', 'Jackal', 'Cobra', 'Wraith', 'Onyx', 'Sable'];
-const BOT_WEAPONS = { rifle: { dmg: 28, interval: 0.11 }, sniper: { dmg: 100, interval: 1.6 }, glock: { dmg: 24, interval: 0.22 } };
+const BOT_WEAPONS = {
+  rifle: { dmg: 28, interval: 0.11, auto: true },
+  m4a1: { dmg: 24, interval: 0.095, auto: true },
+  glock: { dmg: 24, interval: 0.22 },
+  deagle: { dmg: 52, interval: 0.42 },
+  sniper: { dmg: 100, interval: 1.6, sniper: true },
+  barrett: { dmg: 115, interval: 1.35, sniper: true },
+};
+const BOT_POOL = ['rifle', 'm4a1', 'rifle', 'm4a1', 'sniper', 'barrett', 'deagle', 'glock'];
 const DIFF = {
   easy: { acc: 0.22, react: 0.9, turn: 3, head: 0.05 },
   normal: { acc: 0.38, react: 0.55, turn: 5, head: 0.12 },
@@ -309,7 +326,7 @@ export class LocalServer extends Emitter {
     this.bots = [];
     const skins = Object.keys(SKINS);
     for (let i = 0; i < opts.bots; i++) {
-      const w = Math.random() < 0.25 ? 'sniper' : Math.random() < 0.15 ? 'glock' : 'rifle';
+      const w = BOT_POOL[i % BOT_POOL.length];
       this.bots.push({
         id: 100 + i, name: `[BOT] ${BOT_NAMES[i % BOT_NAMES.length]}`, skin: skins[(i + 1) % skins.length],
         hp: 100, alive: true, kills: 0, deaths: 0, weapon: w,
@@ -353,9 +370,9 @@ export class LocalServer extends Emitter {
       case 'hit': {
         if (this.status !== 'playing' || !p.alive) return;
         const b = this.bots.find((x) => x.id === msg.target);
-        const W = { rifle: [28, 2.2], glock: [24, 2], sniper: [100, 2.5], knife: [55, 1] }[msg.w];
+        const W = P2P_WEAPONS[msg.w];
         if (!b || !b.alive || !W) return;
-        const dmg = Math.round(W[0] * (msg.head ? W[1] : 1));
+        const dmg = Math.round(W.damage * (msg.head ? W.head : 1));
         b.hp -= dmg;
         b.target = p; b.seeT = Math.max(b.seeT, this.diff.react * 0.5); // turn toward attacker
         const kill = b.hp <= 0;
@@ -423,7 +440,8 @@ export class LocalServer extends Emitter {
         if (best !== b.target) { b.target = best; b.seeT = 0; }
         if (!best) b.target = null;
       }
-      let mx = 0, mz = 0, speed = b.weapon === 'sniper' ? 4.2 : 5;
+      const W = BOT_WEAPONS[b.weapon] || BOT_WEAPONS.rifle;
+      let mx = 0, mz = 0, speed = W.sniper ? 4.2 : 5;
       if (b.target && b.target.alive) {
         const t = b.target; const tp = t === p ? p.pos : t.body.pos;
         const dx = tp.x - pos.x, dz = tp.z - pos.z, dist = Math.hypot(dx, dz);
@@ -435,18 +453,17 @@ export class LocalServer extends Emitter {
         // strafe while fighting
         b.strafeT -= dt;
         if (b.strafeT <= 0) { b.strafe = Math.random() < 0.5 ? -1 : 1; b.strafeT = 0.6 + Math.random() * 1.2; if (Math.random() < 0.3) b.strafe = 0; }
-        if (b.weapon !== 'sniper' || dist < 15) {
+        if (!W.sniper || dist < 15) {
           mx = Math.cos(b.ry) * b.strafe; mz = -Math.sin(b.ry) * b.strafe;
           if (dist > 25) { mx += -Math.sin(b.ry) * 0.7; mz += -Math.cos(b.ry) * 0.7; }
           speed *= 0.7;
         }
         b.fireCd -= dt;
         if (b.seeT > this.diff.react && Math.abs(da) < 0.25 && b.fireCd <= 0) {
-          const W = BOT_WEAPONS[b.weapon];
           b.fireCd = W.interval * (0.9 + Math.random() * 0.5);
-          if (b.weapon === 'rifle' && Math.random() < 0.15) b.fireCd += 0.6; // burst pauses
+          if (W.auto && Math.random() < 0.15) b.fireCd += 0.6; // burst pauses
           let chance = this.diff.acc * Math.max(0.15, 1 - dist / 110);
-          if (b.weapon === 'sniper') chance = this.diff.acc * 0.8;
+          if (W.sniper) chance = this.diff.acc * 0.8;
           if (t === p && p.moving) chance *= 0.75;
           if (t === p && p.crouch) chance *= 0.85;
           const hit = Math.random() < chance;

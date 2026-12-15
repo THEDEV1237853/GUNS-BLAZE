@@ -1,10 +1,10 @@
 // Core FPS game: rendering, player controller, weapons, remote players, effects, HUD
 import * as THREE from '../vendor/three.module.min.js';
-import { buildMap, buildEnvironment } from './map.js?v=7';
-import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel, makeEnvMap } from './models.js?v=7';
-import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=7';
-import { stepBody, canStand, STAND_HEIGHT, CROUCH_HEIGHT } from './physics.js?v=7';
-import * as SFX from './audio.js?v=7';
+import { buildMap, buildEnvironment } from './map.js?v=8';
+import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel, makeEnvMap } from './models.js?v=8';
+import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=8';
+import { stepBody, canStand, STAND_HEIGHT, CROUCH_HEIGHT } from './physics.js?v=8';
+import * as SFX from './audio.js?v=8';
 
 const $ = (id) => document.getElementById(id);
 const SEND_HZ = 20;
@@ -222,10 +222,10 @@ export class Game {
       }
       if (!this.isActive()) return;
       this.keys[e.code] = true;
-      if (e.code === 'Digit1') this.selectWeapon('rifle');
-      if (e.code === 'Digit2') this.selectWeapon('glock');
-      if (e.code === 'Digit3') this.selectWeapon('knife');
-      if (e.code === 'Digit4') this.selectWeapon('sniper');
+      if (e.code.startsWith('Digit')) {
+        const idx = parseInt(e.code.slice(5), 10) - 1;
+        if (idx >= 0 && idx < WEAPON_ORDER.length) this.selectWeapon(WEAPON_ORDER[idx]);
+      }
       if (e.code === 'KeyQ') this.selectWeapon(this.prevWeapon || 'glock');
       if (e.code === 'KeyR') this.startReload();
       if (e.code === 'KeyT' || e.code === 'Enter') { e.preventDefault(); this.openChat(); }
@@ -494,7 +494,7 @@ export class Game {
     const o = new THREE.Vector3().fromArray(m.o), e = new THREE.Vector3().fromArray(m.e);
     const dist = o.distanceTo(this.camera.position);
     SFX.playShot(m.w, Math.max(1, dist), this.panFor(o));
-    if (m.w !== 'knife') {
+    if (!WEAPONS[m.w]?.melee) {
       this.addTracer(o, e);
       this.remoteFlashes.push({ pos: o, t: 0.05 });
       if (m.miss) this.addImpact(e, null, this.dustMat, 4);
@@ -661,10 +661,10 @@ export class Game {
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
 
     if (w.melee) {
-      this.fireCd = w.interval; this.swingT = 0.35;
-      SFX.playShot('knife');
+      this.fireCd = w.interval; this.swingT = w.key === 'karambit' ? 0.28 : 0.35;
+      SFX.playShot(this.weapon);
       const hit = this.castShot(camPos, fwd, w.range);
-      if (hit && hit.playerId) this.net.send({ t: 'hit', target: hit.playerId, w: 'knife', head: hit.head });
+      if (hit && hit.playerId) this.net.send({ t: 'hit', target: hit.playerId, w: this.weapon, head: hit.head });
       else if (hit) this.addImpact(hit.point, hit.normal, this.sparkMat, 4);
       return;
     }
@@ -695,17 +695,18 @@ export class Game {
     const vm = this.viewModels[this.weapon];
     const muzzle = vm.userData.muzzle.getWorldPosition(new THREE.Vector3());
     const tracerFrom = this.scoped ? camPos.clone().addScaledVector(fwd, 0.5).add(new THREE.Vector3(0, -0.1, 0)) : muzzle;
-    if (this.weapon === 'sniper' || Math.random() < 0.6) this.addTracer(tracerFrom, end);
+    if (w.scope || this.weapon === 'deagle' || Math.random() < 0.6) this.addTracer(tracerFrom, end);
     if (!this.scoped) { this.flashSprite.position.copy(muzzle); this.flashSprite.visible = true; this.flashSprite.material.rotation = Math.random() * 6; }
-    this.flashLight.position.copy(muzzle); this.flashLight.intensity = 6; this.flashT = 0.05;
+    this.flashLight.position.copy(muzzle); this.flashLight.intensity = w.scope ? 9 : 6; this.flashT = 0.05;
     this.net.send({ t: 'shot', w: this.weapon, o: muzzle.toArray().map((n) => +n.toFixed(2)), e: end.toArray().map((n) => +n.toFixed(2)) });
     SFX.playShot(this.weapon);
     // recoil
     const rec = w.recoil * (this.ads ? 0.65 : 1) * (this.crouch ? 0.8 : 1);
     this.pitch = Math.min(1.55, this.pitch + rec);
     this.yaw += (Math.random() - 0.5) * rec * 0.8;
-    this.kick = Math.min(this.kick + (this.weapon === 'sniper' ? 1 : 0.35), 1.5);
-    if (this.weapon === 'sniper') {
+    const kickAdd = this.weapon === 'barrett' ? 1.25 : this.weapon === 'sniper' ? 1.0 : this.weapon === 'deagle' ? 0.72 : 0.35;
+    this.kick = Math.min(this.kick + kickAdd, 1.6);
+    if (w.bolt) {
       setTimeout(() => this.toggleAim(false), 120);
       SFX.playBoltCycle();
     }
@@ -1014,11 +1015,11 @@ export class Game {
     base.x -= this.sway.x * (1 - this.adsAmt * 0.8);
     base.y += this.sway.y * (1 - this.adsAmt * 0.8);
     // recoil kick
-    this.kick = Math.max(0, this.kick - dt * (this.weapon === 'sniper' ? 2.5 : 6));
+    this.kick = Math.max(0, this.kick - dt * (w.scope ? 2.4 : this.weapon === 'deagle' ? 4.2 : 6));
     base.z += this.kick * 0.04;
     let rx = this.kick * 0.12, ry = 0, rz = 0;
-    // bolt cycle tilt on sniper
-    if (this.weapon === 'sniper' && this.fireCd > 0.2 && this.fireCd < 1.05 && this.reloadT <= 0) {
+    // bolt cycle tilt on bolt-action sniper
+    if (w.bolt && this.fireCd > 0.2 && this.fireCd < 1.05 && this.reloadT <= 0) {
       const bp = Math.sin(((this.fireCd - 0.2) / 0.85) * Math.PI);
       rz += bp * 0.28; rx += bp * 0.12;
     }
@@ -1032,12 +1033,22 @@ export class Game {
     } else if (mag) {
       mag.position.y = 0;
     }
-    // switch (draw) animation
-    if (this.switchT > 0) { const s = this.switchT / 0.4; base.y -= s * 0.25; rx -= s * 0.8; }
-    // knife swing
+    // switch (draw) animation (Karambit gets a sleek ring-spin draw!)
+    if (this.switchT > 0) {
+      const s = this.switchT / 0.4;
+      base.y -= s * 0.22;
+      if (this.weapon === 'karambit') rz += s * Math.PI * 2;
+      else rx -= s * 0.8;
+    }
+    // melee slash (Karambit = fast horizontal sweeping claw arc)
     if (this.swingT > 0) {
-      const s = Math.sin((1 - this.swingT / 0.35) * Math.PI);
-      ry += s * 0.9; rx -= s * 0.4; base.x -= s * 0.12; base.z -= s * 0.12;
+      const dur = this.weapon === 'karambit' ? 0.28 : 0.35;
+      const s = Math.sin((1 - this.swingT / dur) * Math.PI);
+      if (this.weapon === 'karambit') {
+        ry += s * 1.35; rz -= s * 0.7; base.x -= s * 0.16; base.z -= s * 0.10;
+      } else {
+        ry += s * 0.9; rx -= s * 0.4; base.x -= s * 0.12; base.z -= s * 0.12;
+      }
     }
     // sprint pose
     if (this.keys.ShiftLeft && hs > 6.5 && this.alive) { ry += 0.5; rx -= 0.25; base.x -= 0.03; }
