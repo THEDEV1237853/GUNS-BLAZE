@@ -1,7 +1,7 @@
 // Networking: WebSocket client + P2P lobbies + offline LocalServer (practice vs bots) with the same protocol
 import * as THREE from '../vendor/three.module.min.js';
-import { stepBody, STAND_HEIGHT } from './physics.js?v=9';
-import { SKINS } from './models.js?v=9';
+import { stepBody, STAND_HEIGHT } from './physics.js?v=10';
+import { SKINS } from './models.js?v=10';
 
 class Emitter {
   constructor() { this.handlers = new Map(); }
@@ -191,7 +191,7 @@ export class PeerHostNet extends Emitter {
         if (this.lobby.status === 'playing') c.state = [+m.x || 0, +m.y || 0, +m.z || 0, +m.ry || 0, +m.px || 0, String(m.w || 'rifle').slice(0, 12), m.m ? 1 : 0, m.c ? 1 : 0];
         break;
       case 'shot':
-        if (this.lobby.status === 'playing' && c.alive) this.broadcast({ t: 'shot', id, w: m.w, o: m.o, e: m.e }, id);
+        if (this.lobby.status === 'playing' && c.alive) this.broadcast({ t: 'shot', id, w: m.w, sup: m.sup ? 1 : 0, o: m.o, e: m.e }, id);
         break;
       case 'hit': {
         if (this.lobby.status !== 'playing' || !c.alive) return;

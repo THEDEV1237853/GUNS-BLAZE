@@ -1,10 +1,14 @@
 // Main menu, 3D showcase, settings, lobby browser/room, and match lifecycle
 import * as THREE from '../vendor/three.module.min.js';
-import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS, makeEnvMap } from './models.js?v=9';
-import { WEAPONS, WEAPON_ORDER, WEAPON_CATEGORIES } from './weapons.js?v=9';
-import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js?v=9';
-import { Game, escapeHtml } from './game.js?v=9';
-import * as SFX from './audio.js?v=9';
+import { createCharacter, setCharacterWeapon, SKINS, buildWeapon, makeEnvMap } from './models.js?v=10';
+import {
+  WEAPONS, WEAPON_ORDER, WEAPON_CATEGORIES, DEFAULT_LOADOUT, ATTACHMENTS,
+  getAttachmentSlotsFor, getAllowedOptions, defaultAttachmentsFor,
+  sanitizeLoadout, sanitizeAttachments, getConfiguredWeapon, getAttachmentBadges,
+} from './weapons.js?v=10';
+import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js?v=10';
+import { Game, escapeHtml } from './game.js?v=10';
+import * as SFX from './audio.js?v=10';
 
 window.__GB_BOOTED = true;
 const $ = (id) => document.getElementById(id);
@@ -24,13 +28,18 @@ const DEFAULTS = {
   showFps: false,
   nameTags: true,
   serverUrl: '',
+  loadout: [...DEFAULT_LOADOUT],
+  attachments: sanitizeAttachments({}),
 };
 
 function loadSettings() {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gunsblaze_settings') || '{}') };
+    const raw = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('gunsblaze_settings') || '{}') };
+    raw.loadout = sanitizeLoadout(raw.loadout);
+    raw.attachments = sanitizeAttachments(raw.attachments);
+    return raw;
   } catch {
-    return { ...DEFAULTS };
+    return { ...DEFAULTS, loadout: [...DEFAULT_LOADOUT], attachments: sanitizeAttachments({}) };
   }
 }
 function saveSettings(s) {
@@ -39,7 +48,8 @@ function saveSettings(s) {
 
 let settings = loadSettings();
 let currentScreen = 'main';
-let activeWeaponPreview = 'rifle';
+let activeLoadoutSlot = 0;
+let activeWeaponPreview = settings.loadout[0] || 'rifle';
 let net = null;        // NetClient | PeerHostNet | PeerGuestNet
 let netKind = 'ws';    // 'ws' | 'p2p-host' | 'p2p-guest'
 let netUnsubs = [];
@@ -239,14 +249,18 @@ class MenuShowcase {
   setOperator(skinKey, weaponKey) {
     while (this.charStage.children.length) this.charStage.remove(this.charStage.children[0]);
     this.char = createCharacter(skinKey);
-    setCharacterWeapon(this.char, weaponKey || 'rifle');
+    const wk = weaponKey || settings.loadout[0] || 'rifle';
+    setCharacterWeapon(this.char, wk, settings.attachments[wk]);
     this.charStage.add(this.char);
   }
 
-  setWeapon(weaponKey) {
+  setWeapon(weaponKey, att = null) {
     while (this.gunStage.children.length) this.gunStage.remove(this.gunStage.children[0]);
-    const g = WEAPON_BUILDERS[weaponKey]();
-    // Center and scale so every weapon fills the armory viewport nicely
+    const useAtt = att || settings.attachments[weaponKey] || null;
+    const g = buildWeapon(weaponKey, useAtt);
+    // Exclude long laser beam from Box3 framing so equipping Laser never shrinks the 3D showcase gun
+    const laser = g.userData.laserBeam;
+    if (laser) { laser.visible = false; g.remove(laser); }
     const box = new THREE.Box3().setFromObject(g);
     const center = box.getCenter(new THREE.Vector3());
     const size = box.getSize(new THREE.Vector3());
@@ -257,6 +271,13 @@ class MenuShowcase {
       : weaponKey === 'barrett' ? 1.52
       : 1.45
     ) / maxDim;
+    if (laser) {
+      // Short sleek laser beam on the Armory turntable
+      laser.scale.set(1, 0.28, 1);
+      laser.position.z += 1.65 * 0.36;
+      laser.visible = true;
+      g.add(laser);
+    }
     g.position.sub(center);
     const wrap = new THREE.Group();
     wrap.add(g);
@@ -264,7 +285,7 @@ class MenuShowcase {
     wrap.rotation.y = Math.PI / 2;
     this.gunStage.add(wrap);
     this.gunModel = wrap;
-    if (this.char) setCharacterWeapon(this.char, weaponKey);
+    if (this.char) setCharacterWeapon(this.char, weaponKey, useAtt);
   }
 
   setView(mode) {
@@ -383,54 +404,182 @@ function renderOperators() {
 }
 renderOperators();
 
-// ------------------------------------------------------------------ Armory Screen
+// ------------------------------------------------------------------ 3-Slot Loadout & Gunsmith Screen
+let armoryMode = 'weapons'; // 'weapons' | 'customize'
 let activeArmoryCat = 'All';
+let activeAttSlot = 'optic';
+
+function updateMainLoadoutNote() {
+  const el = $('main-loadout-note');
+  if (!el) return;
+  const names = settings.loadout.map((k, i) => `${i + 1} ${WEAPONS[k]?.short || k}`);
+  el.innerHTML = `3 Slots: <b>${escapeHtml(names.join(' · '))}</b>`;
+}
+
+function equipWeaponToSlot(slotIdx, weaponKey) {
+  const prevIdx = settings.loadout.indexOf(weaponKey);
+  if (prevIdx !== -1 && prevIdx !== slotIdx) {
+    // Swap cleanly so all 3 slots remain distinct weapons
+    settings.loadout[prevIdx] = settings.loadout[slotIdx];
+  }
+  settings.loadout[slotIdx] = weaponKey;
+  activeWeaponPreview = weaponKey;
+  saveSettings(settings);
+  showcase.setWeapon(weaponKey, settings.attachments[weaponKey]);
+  updateMainLoadoutNote();
+}
+
+document.querySelectorAll('[data-amode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    SFX.initAudio(); SFX.playUI();
+    armoryMode = btn.dataset.amode;
+    renderArmory();
+  });
+});
+
+if ($('att-reset')) {
+  $('att-reset').onclick = () => {
+    SFX.initAudio(); SFX.playUI();
+    settings.attachments[activeWeaponPreview] = defaultAttachmentsFor(activeWeaponPreview);
+    saveSettings(settings);
+    showcase.setWeapon(activeWeaponPreview, settings.attachments[activeWeaponPreview]);
+    renderArmory();
+    toast(`${WEAPONS[activeWeaponPreview].name} reset to stock`, true);
+  };
+}
+
 function renderArmory() {
-  const tabs = $('armory-tabs');
-  if (tabs) {
-    tabs.innerHTML = '';
-    for (const cat of ['All', ...WEAPON_CATEGORIES]) {
+  activeWeaponPreview = settings.loadout[activeLoadoutSlot] || settings.loadout[0] || 'rifle';
+
+  // 1. Top 3 Gun Slots bar
+  const lbar = $('loadout-bar');
+  if (lbar) {
+    lbar.innerHTML = '';
+    settings.loadout.forEach((k, idx) => {
+      const w = WEAPONS[k];
+      const badges = getAttachmentBadges(k, settings.attachments);
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'atab' + (activeArmoryCat === cat ? ' active' : '');
-      btn.textContent = cat;
+      btn.className = 'lslot' + (activeLoadoutSlot === idx ? ' active' : '');
+      btn.dataset.slot = String(idx + 1);
+      btn.innerHTML = `<small>SLOT ${idx + 1}</small><b>${escapeHtml(w.name)}</b><span>${badges.length ? `${badges.length} mod${badges.length > 1 ? 's' : ''}` : 'Stock'}</span>`;
       btn.onclick = () => {
-        SFX.initAudio(); SFX.playUI();
-        activeArmoryCat = cat;
-        if (cat !== 'All' && WEAPONS[activeWeaponPreview]?.category !== cat) {
-          const first = WEAPON_ORDER.find((k) => WEAPONS[k].category === cat);
-          if (first) {
-            activeWeaponPreview = first;
-            showcase.setWeapon(first);
-          }
-        }
+        SFX.initAudio(); SFX.playSwitch();
+        activeLoadoutSlot = idx;
+        activeWeaponPreview = settings.loadout[idx];
+        showcase.setWeapon(activeWeaponPreview, settings.attachments[activeWeaponPreview]);
         renderArmory();
       };
-      tabs.appendChild(btn);
+      lbar.appendChild(btn);
+    });
+  }
+
+  // 2. Mode tabs (Choose Gun vs Gun Attachments)
+  document.querySelectorAll('[data-amode]').forEach((b) => b.classList.toggle('active', b.dataset.amode === armoryMode));
+  $('armory-weapons-view')?.classList.toggle('hidden', armoryMode !== 'weapons');
+  $('armory-custom-view')?.classList.toggle('hidden', armoryMode !== 'customize');
+
+  // 3A. Choose Gun view (assign any of the 8 guns to the active slot 1/2/3)
+  if (armoryMode === 'weapons') {
+    const tabs = $('armory-tabs');
+    if (tabs) {
+      tabs.innerHTML = '';
+      for (const cat of ['All', ...WEAPON_CATEGORIES]) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'atab' + (activeArmoryCat === cat ? ' active' : '');
+        btn.textContent = cat;
+        btn.onclick = () => {
+          SFX.initAudio(); SFX.playUI();
+          activeArmoryCat = cat;
+          renderArmory();
+        };
+        tabs.appendChild(btn);
+      }
+    }
+    const list = $('weapon-list');
+    list.innerHTML = '';
+    for (const key of WEAPON_ORDER) {
+      const w = getConfiguredWeapon(key, settings.attachments);
+      if (activeArmoryCat !== 'All' && w.category !== activeArmoryCat) continue;
+      const inSlot = settings.loadout.indexOf(key);
+      const card = document.createElement('div');
+      card.className = 'card' + (activeWeaponPreview === key ? ' selected' : '');
+      card.dataset.w = key;
+      const magText = w.melee ? 'Melee' : `${w.mag} / ${w.reserve}`;
+      const badge = inSlot !== -1
+        ? `<span class="slot-badge">SLOT ${inSlot + 1}</span>`
+        : `<span class="muted">PUT IN SLOT ${activeLoadoutSlot + 1}</span>`;
+      card.innerHTML = `<div style="flex:1"><b>${escapeHtml(w.name)}</b><small>${escapeHtml(w.type)} · ${magText}</small></div>${badge}`;
+      card.onclick = () => {
+        SFX.initAudio(); SFX.playSwitch();
+        equipWeaponToSlot(activeLoadoutSlot, key);
+        renderArmory();
+      };
+      list.appendChild(card);
+    }
+  } else {
+    // 3B. Gun Attachments ("Stuff for Guns") view
+    const slots = getAttachmentSlotsFor(activeWeaponPreview);
+    if (!slots.includes(activeAttSlot)) activeAttSlot = slots[0] || 'skin';
+    const stabs = $('att-slot-tabs');
+    if (stabs) {
+      stabs.innerHTML = '';
+      for (const s of slots) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'atab' + (activeAttSlot === s ? ' active' : '');
+        btn.dataset.attslot = s;
+        btn.textContent = ATTACHMENTS[s]?.label || s;
+        btn.onclick = () => {
+          SFX.initAudio(); SFX.playUI();
+          activeAttSlot = s;
+          renderArmory();
+        };
+        stabs.appendChild(btn);
+      }
+    }
+    const alist = $('att-list');
+    if (alist) {
+      alist.innerHTML = '';
+      const curAtt = settings.attachments[activeWeaponPreview] || defaultAttachmentsFor(activeWeaponPreview);
+      const opts = getAllowedOptions(activeWeaponPreview, activeAttSlot);
+      for (const optKey of opts) {
+        const item = ATTACHMENTS[activeAttSlot]?.items?.[optKey];
+        if (!item) continue;
+        const selected = curAtt[activeAttSlot] === optKey;
+        const card = document.createElement('div');
+        card.className = 'card' + (selected ? ' selected' : '');
+        card.dataset.att = optKey;
+        const sw = item.swatch ? `<div class="swatch sm" style="background:${item.swatch}"></div>` : '';
+        card.innerHTML = `${sw}<div style="flex:1"><b>${escapeHtml(item.name)}</b><small>${escapeHtml(item.desc || '')}</small></div>${selected ? '<span class="slot-badge">ON</span>' : ''}`;
+        card.onclick = () => {
+          SFX.initAudio(); SFX.playUI();
+          if (!settings.attachments[activeWeaponPreview]) {
+            settings.attachments[activeWeaponPreview] = defaultAttachmentsFor(activeWeaponPreview);
+          }
+          settings.attachments[activeWeaponPreview][activeAttSlot] = optKey;
+          saveSettings(settings);
+          showcase.setWeapon(activeWeaponPreview, settings.attachments[activeWeaponPreview]);
+          renderArmory();
+        };
+        alist.appendChild(card);
+      }
     }
   }
-  const list = $('weapon-list');
-  list.innerHTML = '';
-  for (const key of WEAPON_ORDER) {
-    const w = WEAPONS[key];
-    if (activeArmoryCat !== 'All' && w.category !== activeArmoryCat) continue;
-    const card = document.createElement('div');
-    card.className = 'card' + (activeWeaponPreview === key ? ' selected' : '');
-    const magText = w.melee ? 'Melee' : `${w.mag} / ${w.reserve}`;
-    card.innerHTML = `<div style="flex:1"><b>${escapeHtml(w.name)}</b><small>${escapeHtml(w.type)} · ${magText}</small></div><span class="muted">KEY ${w.slot}</span>`;
-    card.onclick = () => {
-      SFX.initAudio(); SFX.playSwitch();
-      activeWeaponPreview = key;
-      showcase.setWeapon(key);
-      renderArmory();
-    };
-    list.appendChild(card);
-  }
-  const w = WEAPONS[activeWeaponPreview];
+
+  // 4. Live Configured Stats Panel with green/red attachment deltas
+  const cfg = getConfiguredWeapon(activeWeaponPreview, settings.attachments);
+  const magInfo = cfg.melee ? cfg.type : `${cfg.type} · ${cfg.mag}/${cfg.reserve} · ${cfg.reload}s`;
   $('weapon-stats').innerHTML = `
-    <div class="panel-head"><span>${escapeHtml(w.name)}</span><span class="muted">${escapeHtml(w.type)}</span></div>
-    ${Object.entries(w.stats).map(([k, v]) => `<div class="stat"><span>${k}</span><div class="bar"><i style="width:${v}%"></i></div><span>${v}</span></div>`).join('')}
+    <div class="panel-head"><span>SLOT ${activeLoadoutSlot + 1} · ${escapeHtml(cfg.name)}</span><span class="muted">${escapeHtml(magInfo)}</span></div>
+    ${Object.entries(cfg.stats).map(([k, v]) => {
+      const d = cfg.statDeltas[k] || 0;
+      const dHtml = d > 0 ? `<em class="pos">+${d}</em>` : d < 0 ? `<em class="neg">${d}</em>` : '';
+      return `<div class="stat"><span>${k}</span><div class="bar"><i style="width:${v}%"></i></div><span class="sval">${v}${dHtml}</span></div>`;
+    }).join('')}
   `;
+  updateMainLoadoutNote();
 }
 renderArmory();
 
@@ -495,8 +644,8 @@ buildSettingsForm($('ingame-settings-form'));
 applyGlobalSettings();
 
 $('settings-reset').onclick = () => {
-  const keepName = settings.name, keepSkin = settings.skin;
-  settings = { ...DEFAULTS, name: keepName, skin: keepSkin };
+  const keepName = settings.name, keepSkin = settings.skin, keepLoadout = settings.loadout, keepAtts = settings.attachments;
+  settings = { ...DEFAULTS, name: keepName, skin: keepSkin, loadout: keepLoadout, attachments: keepAtts };
   saveSettings(settings);
   applyGlobalSettings();
   syncAllSettings();
@@ -852,6 +1001,84 @@ function launchMatch({ net: client, myId, lobby, mode }) {
 }
 
 $('pause-resume').onclick = () => { SFX.playUI(); if (game) game.resume(); };
+
+let igDraftLoadout = null;
+let igDraftAtts = null;
+function renderIngameLoadout() {
+  const wrap = $('ig-loadout-slots');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  igDraftLoadout.forEach((weaponKey, idx) => {
+    const card = document.createElement('div');
+    card.className = 'ig-slot-card';
+    card.innerHTML = `<h4>SLOT ${idx + 1} (KEY ${idx + 1})</h4>`;
+    const gunLabel = document.createElement('label');
+    gunLabel.textContent = 'Weapon';
+    const gunSel = document.createElement('select');
+    for (const k of WEAPON_ORDER) {
+      const opt = document.createElement('option');
+      opt.value = k;
+      opt.textContent = `${WEAPONS[k].name} (${WEAPONS[k].type})`;
+      if (k === weaponKey) opt.selected = true;
+      gunSel.appendChild(opt);
+    }
+    gunSel.onchange = () => {
+      const next = gunSel.value;
+      const other = igDraftLoadout.indexOf(next);
+      if (other !== -1 && other !== idx) igDraftLoadout[other] = igDraftLoadout[idx];
+      igDraftLoadout[idx] = next;
+      renderIngameLoadout();
+    };
+    gunLabel.appendChild(gunSel);
+    card.appendChild(gunLabel);
+
+    const attSlots = getAttachmentSlotsFor(weaponKey);
+    const curAtt = igDraftAtts[weaponKey] || (igDraftAtts[weaponKey] = defaultAttachmentsFor(weaponKey));
+    for (const s of attSlots) {
+      const lbl = document.createElement('label');
+      lbl.textContent = ATTACHMENTS[s]?.label || s;
+      const sel = document.createElement('select');
+      for (const optKey of getAllowedOptions(weaponKey, s)) {
+        const item = ATTACHMENTS[s]?.items?.[optKey];
+        if (!item) continue;
+        const opt = document.createElement('option');
+        opt.value = optKey;
+        opt.textContent = item.name;
+        if (curAtt[s] === optKey) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.onchange = () => { curAtt[s] = sel.value; };
+      lbl.appendChild(sel);
+      card.appendChild(lbl);
+    }
+    wrap.appendChild(card);
+  });
+}
+
+$('pause-loadout').onclick = () => {
+  SFX.playUI();
+  igDraftLoadout = [...settings.loadout];
+  igDraftAtts = sanitizeAttachments(JSON.parse(JSON.stringify(settings.attachments)));
+  renderIngameLoadout();
+  $('ingame-loadout').classList.remove('hidden');
+};
+$('ig-loadout-cancel').onclick = () => {
+  SFX.playUI();
+  $('ingame-loadout').classList.add('hidden');
+};
+$('ig-loadout-apply').onclick = () => {
+  SFX.playUI();
+  settings.loadout = sanitizeLoadout(igDraftLoadout);
+  settings.attachments = sanitizeAttachments(igDraftAtts);
+  saveSettings(settings);
+  renderArmory();
+  $('ingame-loadout').classList.add('hidden');
+  if (game) {
+    game.applyLoadout(settings.loadout, settings.attachments);
+    game.resume();
+  }
+};
+
 $('pause-settings').onclick = () => {
   SFX.playUI();
   syncAllSettings();

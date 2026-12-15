@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GUNS BLAZE</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23121418'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%23ff7a1a' stroke-width='4'/%3E%3Cpath d='M32 6v14M32 44v14M6 32h14M44 32h14' stroke='%23ffb347' stroke-width='4' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='32' r='3' fill='%23ff7a1a'/%3E%3C/svg%3E" />
-  <link rel="stylesheet" href="style.css?v=9" />
+  <link rel="stylesheet" href="style.css?v=10" />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Black+Ops+One&display=swap" media="print" onload="this.media='all'" />
   <script>
     window.__GB_BOOTED = false;
@@ -44,12 +44,12 @@
       <nav class="main-nav">
         <button class="btn primary" data-go="browser">PLAY ONLINE</button>
         <button class="btn" data-go="practice">PRACTICE VS BOTS</button>
+        <button class="btn" data-go="armory">LOADOUT &amp; GUNSMITH</button>
         <button class="btn" data-go="operators">OPERATORS</button>
-        <button class="btn" data-go="armory">ARMORY</button>
         <button class="btn" data-go="settings">SETTINGS</button>
         <button class="btn" data-go="controls">CONTROLS</button>
       </nav>
-      <div class="footer-note">Map: <b>Dust Yard</b> · Mode: <b>Free For All</b></div>
+      <div class="footer-note">Map: <b>Dust Yard</b> · <span id="main-loadout-note">Slots: <b>AK-47 · Glock-18 · AWP-R</b></span></div>
     </section>
 
     <!-- Operators -->
@@ -59,13 +59,27 @@
       <button class="btn back" data-go="main">BACK</button>
     </section>
 
-    <!-- Armory -->
-    <section id="screen-armory" class="screen hidden">
-      <h2 class="screen-title">ARMORY</h2>
-      <div id="armory-tabs" class="armory-tabs"></div>
-      <div id="weapon-list" class="card-list"></div>
+    <!-- Armory / 3-Slot Loadout & Gunsmith -->
+    <section id="screen-armory" class="screen armory-screen hidden">
+      <h2 class="screen-title">LOADOUT &amp; GUNSMITH</h2>
+      <div id="loadout-bar" class="loadout-bar"></div>
+      <div id="armory-mode-tabs" class="armory-mode-tabs">
+        <button type="button" class="amode active" data-amode="weapons">CHOOSE GUN</button>
+        <button type="button" class="amode" data-amode="customize">GUN ATTACHMENTS</button>
+      </div>
+      <div id="armory-weapons-view">
+        <div id="armory-tabs" class="armory-tabs"></div>
+        <div id="weapon-list" class="card-list"></div>
+      </div>
+      <div id="armory-custom-view" class="hidden">
+        <div id="att-slot-tabs" class="armory-tabs"></div>
+        <div id="att-list" class="card-list"></div>
+      </div>
       <div id="weapon-stats" class="panel"></div>
-      <button class="btn back" data-go="main">BACK</button>
+      <div class="row-btns">
+        <button class="btn back" data-go="main">BACK</button>
+        <button class="btn small" id="att-reset">RESET MODS</button>
+      </div>
     </section>
 
     <!-- Settings -->
@@ -87,7 +101,7 @@
         <div><kbd>2-Finger Tap</kbd> Toggle Scope</div><div><kbd>Arrows</kbd> Turn / Look</div>
         <div><kbd>Space</kbd> Jump</div><div><kbd>Shift</kbd> Sprint</div>
         <div><kbd>C</kbd> / <kbd>Ctrl</kbd> Crouch</div><div><kbd>Alt</kbd> Walk (silent)</div>
-        <div><kbd>R</kbd> Reload</div><div><kbd>1-8</kbd> / <kbd>Scroll</kbd> Weapons</div>
+        <div><kbd>R</kbd> Reload</div><div><kbd>1-3</kbd> / <kbd>Scroll</kbd> 3 Gun Slots</div>
         <div><kbd>Q</kbd> Last weapon</div><div><kbd>Tab</kbd> Scoreboard</div>
         <div><kbd>T</kbd> / <kbd>Enter</kbd> Chat</div><div><kbd>Esc</kbd> Pause</div>
       </div>
@@ -219,12 +233,12 @@
       </div>
       <div id="ammo-box">
         <div id="weapon-name">AK-47</div>
+        <div id="weapon-mods" class="weapon-mods hidden"></div>
         <div><b id="ammo-mag">30</b><span id="ammo-res">/ 120</span></div>
         <div class="wslots">
-          <span class="wslot" data-w="rifle">1 AK</span><span class="wslot" data-w="m4a1">2 M4A1</span>
-          <span class="wslot" data-w="glock">3 GLOCK</span><span class="wslot" data-w="deagle">4 DEAGLE</span>
-          <span class="wslot" data-w="knife">5 KNIFE</span><span class="wslot" data-w="karambit">6 KARAMBIT</span>
-          <span class="wslot" data-w="sniper">7 AWP</span><span class="wslot" data-w="barrett">8 M82</span>
+          <span class="wslot active" data-w="rifle">1 AK-47</span>
+          <span class="wslot" data-w="glock">2 GLOCK</span>
+          <span class="wslot" data-w="sniper">3 AWP-R</span>
         </div>
       </div>
       <div id="reload-bar" class="hidden"><div id="reload-fill"></div><span>RELOADING</span></div>
@@ -249,6 +263,7 @@
         <div class="panel pause-box">
           <h2>PAUSED</h2>
           <button class="btn primary" id="pause-resume">RESUME</button>
+          <button class="btn" id="pause-loadout">LOADOUT &amp; MODS</button>
           <button class="btn" id="pause-settings">SETTINGS</button>
           <button class="btn" id="pause-leave">LEAVE MATCH</button>
         </div>
@@ -271,8 +286,19 @@
       <div class="panel settings-panel" id="ingame-settings-form"></div>
       <div class="row-btns"><button class="btn primary" id="ingame-settings-done">DONE</button></div>
     </div>
+    <!-- in-game 3-slot loadout & gun attachments editor -->
+    <div id="ingame-loadout" class="hidden">
+      <div class="panel ig-loadout-panel">
+        <div class="panel-head"><span>3 GUN SLOTS &amp; ATTACHMENTS</span><span class="muted">Live mid-match swap</span></div>
+        <div id="ig-loadout-slots" class="ig-slots-grid"></div>
+      </div>
+      <div class="row-btns">
+        <button class="btn" id="ig-loadout-cancel">CANCEL</button>
+        <button class="btn primary" id="ig-loadout-apply">APPLY &amp; RESUME</button>
+      </div>
+    </div>
   </div>
 
-  <script type="module" src="js/main.js?v=9" onerror="window.__gbShowErr('Failed to load js/main.js — check that you opened https://thedev1237853.github.io/GUNS-BLAZE/')"></script>
+  <script type="module" src="js/main.js?v=10" onerror="window.__gbShowErr('Failed to load js/main.js — check that you opened https://thedev1237853.github.io/GUNS-BLAZE/')"></script>
 </body>
 </html>

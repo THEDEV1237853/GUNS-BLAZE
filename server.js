@@ -224,7 +224,7 @@ wss.on('connection', (ws) => {
         break;
       case 'shot':
         if (l && l.status === 'playing' && c.alive) {
-          broadcast(l, { t: 'shot', id: c.id, w: m.w, o: m.o, e: m.e }, c.id);
+          broadcast(l, { t: 'shot', id: c.id, w: m.w, sup: m.sup ? 1 : 0, o: m.o, e: m.e }, c.id);
         }
         break;
       case 'hit':

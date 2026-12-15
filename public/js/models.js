@@ -502,7 +502,9 @@ export function createM4A1() {
   afg.lineTo(0.29, -0.068);
   afg.lineTo(0.24, -0.036);
   afg.closePath();
-  g.add(extrudeSide(afg, 0.028, 0.005, poly));
+  const afgMesh = extrudeSide(afg, 0.028, 0.005, poly);
+  afgMesh.name = 'stock_under';
+  g.add(afgMesh);
 
   // SOCOM stepped heavy barrel + low-profile gas block + A2 Birdcage slotted flash hider
   g.add(cylZ(0.011, 0.010, 0.25, metal, 0, 0.014, -0.535, 20));
@@ -522,6 +524,7 @@ export function createM4A1() {
 
   // EOTech EXPS3 Holographic Sight (aligned at y=0.090 for crisp red-dot ADS!)
   const holo = new THREE.Group();
+  holo.name = 'stock_optic';
   holo.add(bevelBox(0.044, 0.018, 0.092, 0.004, dark, 0, 0.064, -0.028)); // battery housing & base
   // Protective aluminum hood (left/right walls + top bridge)
   holo.add(bevelBox(0.006, 0.044, 0.066, 0.002, metal, -0.021, 0.092, -0.022));
@@ -1151,6 +1154,292 @@ export const WEAPON_BUILDERS = {
   barrett: createBarrett,
 };
 
+// ---------------------------------------------------------------- 3D GUNSMITH ATTACHMENTS & CAMOS
+const SKIN_PALETTES = {
+  desert:  { primary: 0xb89c72, accent: 0x6f583a, rough: 0.58, metal: 0.25 },
+  arctic:  { primary: 0xdce4ec, accent: 0x5c7288, rough: 0.42, metal: 0.30 },
+  gold:    { primary: 0xd9a838, accent: 0x1e2024, rough: 0.22, metal: 0.92 },
+  crimson: { primary: 0xa81c22, accent: 0x22252b, rough: 0.30, metal: 0.72 },
+  cyber:   { primary: 0x1c2430, accent: 0x00e5ff, rough: 0.26, metal: 0.78, emissive: 0x00b8e6 },
+};
+
+const WEAPON_MOUNTS = {
+  rifle:    { optic: [0, 0.056, -0.02], akRail: true, muzzle: [0, 0.012, -0.715], under: [0, -0.028, -0.30], laser: [0.036, 0.008, -0.36], scale: 1.0, magTap: [0, -0.22, -0.18] },
+  m4a1:     { optic: [0, 0.056, -0.025], muzzle: [0, 0.014, -0.708], under: [0, -0.022, -0.31], laser: [0.038, 0.024, -0.422], scale: 1.0, magTap: [0, -0.20, -0.115] },
+  glock:    { optic: [0, 0.049, 0.042], muzzle: [0, 0.031, -0.108], laser: [0, -0.015, -0.115], pistolMag: [0, -0.125, 0.082, -0.25], scale: 0.62 },
+  deagle:   { optic: [0, 0.060, -0.060], muzzle: [0, 0.035, -0.150], laser: [0, -0.008, -0.110], pistolMag: [0, -0.142, 0.092, -0.22], scale: 0.72 },
+  sniper:   { optic: [0, 0.045, -0.020], muzzle: [0, 0.015, -0.942], laser: [0.034, -0.020, -0.43], scale: 1.05, magTap: [0, -0.115, -0.045] },
+  barrett:  { optic: [0, 0.055, -0.010], muzzle: [0, 0.014, -1.108], laser: [0.038, 0.012, -0.39], scale: 1.15, magTap: [0, -0.172, -0.142] },
+};
+
+function buildOpticMesh(type, scale = 1) {
+  const og = new THREE.Group();
+  const dark = GUNMETAL_DARK();
+  const metal = PARKERIZED();
+  const glassMat = mat(0x1f3d4d, 0.05, 0.3, { transparent: true, opacity: 0.24, side: THREE.DoubleSide });
+  const greenDot = mat(0x28ff88, 0.1, 0.0, { emissive: 0x20ff77, emissiveIntensity: 3.5 });
+
+  if (type === 'reddot') {
+    // Low-profile reflex sight with curved protective hood + crisp red dot
+    og.add(bevelBox(0.030, 0.010, 0.052, 0.002, dark, 0, 0.005, 0));
+    og.add(bevelBox(0.005, 0.028, 0.016, 0.0015, metal, -0.014, 0.023, -0.006));
+    og.add(bevelBox(0.005, 0.028, 0.016, 0.0015, metal, 0.014, 0.023, -0.006));
+    og.add(bevelBox(0.032, 0.005, 0.016, 0.0015, metal, 0, 0.036, -0.006));
+    const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.024, 0.024), glassMat);
+    lens.position.set(0, 0.023, -0.006);
+    og.add(lens);
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0020, 12), RED_DOT());
+    dot.position.set(0, 0.023, -0.005);
+    og.add(dot);
+  } else if (type === 'holo') {
+    // Rugged holographic optic with green circle-dot reticle
+    og.add(bevelBox(0.044, 0.016, 0.088, 0.004, dark, 0, 0.008, 0));
+    og.add(bevelBox(0.006, 0.042, 0.064, 0.002, metal, -0.020, 0.034, 0.004));
+    og.add(bevelBox(0.006, 0.042, 0.064, 0.002, metal, 0.020, 0.034, 0.004));
+    og.add(bevelBox(0.046, 0.006, 0.064, 0.002, metal, 0, 0.054, 0.004));
+    const lens = new THREE.Mesh(new THREE.PlaneGeometry(0.034, 0.032), glassMat);
+    lens.position.set(0, 0.034, 0.004);
+    og.add(lens);
+    const dot = new THREE.Mesh(new THREE.CircleGeometry(0.0018, 12), greenDot);
+    dot.position.set(0, 0.034, 0.005);
+    og.add(dot);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.0055, 0.0068, 20), greenDot);
+    ring.position.set(0, 0.034, 0.005);
+    og.add(ring);
+  } else if (type === 'acog') {
+    // Compact 2.5x ACOG tactical prism scope with glowing fiber-optic tube on top
+    og.add(bevelBox(0.026, 0.014, 0.095, 0.003, dark, 0, 0.007, 0));
+    og.add(cylZ(0.016, 0.016, 0.135, metal, 0, 0.034, -0.005, 20));
+    og.add(cylZ(0.023, 0.016, 0.045, metal, 0, 0.034, -0.085, 20)); // objective bell
+    og.add(cylZ(0.019, 0.016, 0.036, dark, 0, 0.034, 0.072, 20));   // eyepiece
+    og.add(cylZ(0.0032, 0.0032, 0.072, RED_DOT(), 0, 0.052, -0.022, 10)); // fiber optic rod
+    og.add(cylY(0.008, 0.008, 0.016, dark, 0, 0.046, 0.016, 14));   // turret
+    const fl = new THREE.Mesh(new THREE.CircleGeometry(0.020, 20), mat(0x2a66b8, 0.05, 0.9, { emissive: 0x184880, emissiveIntensity: 0.7 }));
+    fl.position.set(0, 0.034, -0.109); fl.rotation.y = Math.PI; og.add(fl);
+    const rl = new THREE.Mesh(new THREE.CircleGeometry(0.015, 20), mat(0x1e4a52, 0.05, 0.6, { transparent: true, opacity: 0.45 }));
+    rl.position.set(0, 0.034, 0.091); og.add(rl);
+    const chev = new THREE.Mesh(new THREE.CircleGeometry(0.0020, 12), RED_DOT());
+    chev.position.set(0, 0.034, 0.092); og.add(chev);
+  }
+  og.scale.setScalar(scale);
+  return og;
+}
+
+export function applyAttachments(g, key, att) {
+  if (!att) return g;
+  const m = WEAPON_MOUNTS[key];
+  const dark = GUNMETAL_DARK();
+  const metal = PARKERIZED();
+  const poly = BLACK_POLY();
+  const chrome = CHROME();
+  const muzzleObj = g.getObjectByName('muzzle');
+
+  // 1. Camo / Finish skin applied to base gun first so attachments keep clean tactical accents
+  if (att.skin && att.skin !== 'stock' && SKIN_PALETTES[att.skin]) {
+    const pal = SKIN_PALETTES[att.skin];
+    let idx = 0;
+    g.traverse((o) => {
+      if (!o.isMesh || !o.material) return;
+      const mat0 = o.material;
+      if (mat0.transparent || (mat0.emissiveIntensity && mat0.emissiveIntensity > 0.3)) return;
+      const c = mat0.color ? mat0.color.getHex() : 0;
+      if (c <= 0x101010) return; // keep dark bore holes black
+      const nm = mat0.clone();
+      const useAccent = (idx++ % 3 === 1);
+      nm.color.setHex(useAccent ? pal.accent : pal.primary);
+      if (pal.rough != null) nm.roughness = useAccent ? Math.min(0.85, pal.rough + 0.2) : pal.rough;
+      if (pal.metal != null) nm.metalness = useAccent ? Math.max(0.15, pal.metal - 0.2) : pal.metal;
+      if (pal.emissive && useAccent) {
+        nm.emissive.setHex(pal.emissive);
+        nm.emissiveIntensity = 0.65;
+      }
+      o.material = nm;
+    });
+  }
+
+  // Melee grip paracord wrap
+  if ((key === 'knife' || key === 'karambit') && att.grip && att.grip !== 'stock') {
+    const wrapColors = { tan: 0xb6986c, crimson: 0xb82428, cyber: 0x00e5ff };
+    const col = wrapColors[att.grip] || 0xb6986c;
+    const wrapMat = mat(col, 0.7, 0.1, att.grip === 'cyber' ? { emissive: 0x00b8e6, emissiveIntensity: 0.9 } : {});
+    if (key === 'knife') {
+      for (let i = 0; i < 5; i++) {
+        const ring = cylZ(0.0176, 0.0176, 0.011, wrapMat, 0, 0.003, 0.026 + i * 0.021, 18);
+        ring.scale.set(0.80, 1.0, 1.22);
+        g.add(ring);
+      }
+      const cord = cylZ(0.0045, 0.0035, 0.048, wrapMat, 0, -0.006, 0.168, 10);
+      cord.rotation.x = 0.35;
+      g.add(cord);
+    } else {
+      for (let i = 0; i < 4; i++) {
+        g.add(bevelBox(0.021, 0.024, 0.010, 0.003, wrapMat, 0, 0.003 - i * 0.002, 0.016 + i * 0.024));
+      }
+      const ringAccent = shadow(new THREE.Mesh(new THREE.TorusGeometry(0.0235, 0.0032, 8, 24), wrapMat));
+      ringAccent.rotation.y = Math.PI / 2;
+      ringAccent.position.set(0, -0.014, 0.128);
+      g.add(ringAccent);
+    }
+    return g;
+  }
+
+  if (!m) return g;
+
+  // 2. Optic attachment
+  if (att.optic && att.optic !== 'stock') {
+    const stockOptic = g.getObjectByName('stock_optic');
+    if (stockOptic) stockOptic.visible = false;
+    const sniperScope = g.getObjectByName('scope');
+    if (sniperScope) {
+      if (att.optic === 'reddot') {
+        sniperScope.visible = false;
+        const rd = buildOpticMesh('reddot', 1.05);
+        rd.position.set(...m.optic);
+        g.add(rd);
+      } else if (att.optic === 'acog') {
+        // Thermal / 10x tactical upgrade pod mounted on top of the sniper scope
+        const pod = new THREE.Group();
+        pod.add(bevelBox(0.032, 0.022, 0.074, 0.004, dark, 0, 0.056, -0.08));
+        const glow = mat(0x00ffaa, 0.1, 0.2, { emissive: 0x00ee88, emissiveIntensity: 1.6 });
+        pod.add(cylZ(0.007, 0.007, 0.006, glow, 0, 0.056, -0.118, 14));
+        pod.add(bevelBox(0.046, 0.014, 0.032, 0.003, metal, 0, 0.044, -0.08));
+        sniperScope.add(pod);
+      }
+    } else {
+      if (m.akRail) {
+        // Side-dovetail AK optics rail bridge
+        g.add(bevelBox(0.012, 0.046, 0.085, 0.003, dark, -0.032, 0.028, -0.01));
+        addPicRail(g, 0, m.optic[1] - 0.002, 0.06, -0.10, 0.024, 0.007, dark, 0.014);
+      }
+      const opt = buildOpticMesh(att.optic, m.scale);
+      opt.position.set(...m.optic);
+      g.add(opt);
+    }
+  }
+
+  // 3. Muzzle attachment (automatically updates muzzle node Z!)
+  if (att.muzzle && att.muzzle !== 'stock') {
+    const [mx, my, mz] = m.muzzle;
+    const s = m.scale;
+    if (att.muzzle === 'suppressor') {
+      const len = 0.20 * s;
+      const rad = 0.019 * Math.max(0.75, s);
+      g.add(cylZ(rad * 1.08, rad * 1.08, 0.022 * s, metal, mx, my, mz - 0.011 * s, 20)); // QD collar
+      g.add(cylZ(rad, rad, len, dark, mx, my, mz - len * 0.5 - 0.01 * s, 22));
+      for (let i = 0; i < 4; i++) {
+        g.add(cylZ(rad * 1.04, rad * 1.04, 0.008 * s, metal, mx, my, mz - (0.04 + i * 0.042) * s, 20));
+      }
+      g.add(cylZ(rad * 0.48, rad * 0.48, 0.008, DARK_BORE(), mx, my, mz - len - 0.012 * s, 14));
+      if (muzzleObj) muzzleObj.position.z = mz - len - 0.018 * s;
+    } else if (att.muzzle === 'compensator') {
+      const len = 0.072 * s;
+      g.add(bevelBox(0.034 * s, 0.028 * s, len, 0.004 * s, metal, mx, my, mz - len * 0.45));
+      for (let i = 0; i < 3; i++) {
+        g.add(box(0.036 * s, 0.013 * s, 0.010 * s, DARK_BORE(), mx, my, mz - (0.018 + i * 0.018) * s));
+      }
+      g.add(cylZ(0.008 * s, 0.008 * s, 0.008, DARK_BORE(), mx, my, mz - len * 0.92, 14));
+      if (muzzleObj) muzzleObj.position.z = mz - len;
+    } else if (att.muzzle === 'extbarrel') {
+      const len = 0.16 * s;
+      const rad = 0.013 * Math.max(0.8, s);
+      g.add(cylZ(rad, rad * 0.92, len, metal, mx, my, mz - len * 0.5, 20));
+      g.add(cylZ(rad * 1.25, rad * 1.25, 0.024 * s, chrome, mx, my, mz - len + 0.012 * s, 18));
+      g.add(cylZ(rad * 0.6, rad * 0.6, 0.008, DARK_BORE(), mx, my, mz - len - 0.002, 14));
+      if (muzzleObj) muzzleObj.position.z = mz - len - 0.008;
+    }
+  }
+
+  // 4. Underbarrel attachment (Vertical Grip, Angled Grip, or 3D Tactical Laser!)
+  if (att.underbarrel && att.underbarrel !== 'stock') {
+    const stockUnder = g.getObjectByName('stock_under');
+    if (stockUnder && att.underbarrel !== 'angled') stockUnder.visible = false;
+    if (att.underbarrel === 'vertgrip' && m.under) {
+      const [ux, uy, uz] = m.under;
+      g.add(bevelBox(0.026, 0.014, 0.044, 0.003, dark, ux, uy - 0.006, uz));
+      g.add(cylY(0.014, 0.016, 0.095, STIPPLE_POLY(), ux, uy - 0.058, uz, 16));
+      for (let i = 0; i < 4; i++) {
+        g.add(cylY(0.0165, 0.0165, 0.005, dark, ux, uy - 0.032 - i * 0.018, uz, 16));
+      }
+      g.add(cylY(0.015, 0.012, 0.012, dark, ux, uy - 0.108, uz, 16));
+    } else if (att.underbarrel === 'angled' && m.under && key !== 'm4a1') {
+      const [ux, uy, uz] = m.under;
+      const afg = new THREE.Shape();
+      afg.moveTo(-uz - 0.06, uy + 0.002);
+      afg.lineTo(-uz + 0.07, uy + 0.002);
+      afg.lineTo(-uz + 0.09, uy - 0.028);
+      afg.lineTo(-uz - 0.01, uy - 0.048);
+      afg.lineTo(-uz - 0.06, uy - 0.016);
+      afg.closePath();
+      g.add(extrudeSide(afg, 0.028, 0.005, poly));
+    } else if (att.underbarrel === 'laser' && m.laser) {
+      const [lx, ly, lz] = m.laser;
+      // Compact side/under tactical laser box + glowing emitter + crisp 3D laser beam!
+      if (key !== 'm4a1') {
+        g.add(bevelBox(0.022, 0.020, 0.056, 0.004, dark, lx, ly, lz + 0.024));
+      }
+      const laserColor = (att.skin === 'cyber') ? 0x00ffff : 0xff2222;
+      const emitterMat = mat(laserColor, 0.1, 0.0, { emissive: laserColor, emissiveIntensity: 4.0 });
+      g.add(cylZ(0.0045, 0.0045, 0.006, emitterMat, lx, ly, lz - 0.004, 12));
+      const beamLen = 1.65;
+      const beamMat = new THREE.MeshBasicMaterial({ color: laserColor, transparent: true, opacity: 0.42, depthWrite: false, blending: THREE.AdditiveBlending });
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.0014, 0.0022, beamLen, 8), beamMat);
+      beam.rotation.x = Math.PI / 2;
+      beam.position.set(lx, ly, lz - beamLen * 0.5 - 0.006);
+      beam.name = 'laser_beam';
+      g.add(beam);
+      g.userData.laserBeam = beam;
+    }
+  }
+
+  // 5. Magazine attachment (Extended Mag or Fast Mag pull-loop)
+  if (att.mag && att.mag !== 'stock') {
+    const mag = g.getObjectByName('mag');
+    if (att.mag === 'extended') {
+      if (mag) {
+        mag.scale.y = 1.32;
+      } else if (m.pistolMag) {
+        // Extended tactical 33-rd stick magazine protruding cleanly from pistol grip!
+        const [px, py, pz, rotX] = m.pistolMag;
+        const ext = new THREE.Group(); ext.name = 'mag';
+        const stick = bevelBox(0.024, 0.095, 0.036, 0.003, dark, 0, -0.042, 0);
+        ext.add(stick);
+        const pad = bevelBox(0.030, 0.016, 0.044, 0.004, metal, 0, -0.092, 0);
+        ext.add(pad);
+        for (let i = 0; i < 3; i++) {
+          ext.add(cylX(0.0025, 0.0025, 0.026, BRASS(), 0, -0.020 - i * 0.022, 0.012, 8));
+        }
+        ext.position.set(px, py, pz);
+        ext.rotation.x = rotX;
+        g.add(ext);
+      }
+    } else if (att.mag === 'fast') {
+      const pullMat = mat(0xe86c1a, 0.65, 0.10);
+      if (mag && m.magTap) {
+        const [tx, ty, tz] = m.magTap;
+        mag.add(bevelBox(0.044, 0.022, 0.082, 0.004, pullMat, tx, ty + 0.018, tz));
+        const loop = shadow(new THREE.Mesh(new THREE.TorusGeometry(0.018, 0.0045, 8, 18), pullMat));
+        loop.rotation.y = Math.PI / 2;
+        loop.position.set(tx, ty - 0.028, tz);
+        mag.add(loop);
+      } else if (m.pistolMag) {
+        const [px, py, pz, rotX] = m.pistolMag;
+        const pad = bevelBox(0.036, 0.020, 0.058, 0.004, pullMat, px, py - 0.008, pz + 0.002);
+        pad.rotation.x = rotX;
+        g.add(pad);
+      }
+    }
+  }
+
+  return g;
+}
+
+export function buildWeapon(key, att = null) {
+  const fn = WEAPON_BUILDERS[key] || createRifle;
+  const g = fn();
+  if (att) applyAttachments(g, key, att);
+  return g;
+}
+
 // ---------------------------------------------------------------- CHARACTERS (5 Sculpted Tactical Operators)
 export const SKINS = {
   viper:  { name: 'Viper',  desc: 'Desert assault operator', uniform: 0xb09468, vest: 0x6b583a, helmet: 0x8f7852, skin: 0xc9916a, pants: 0x9b8056, accent: 0xd48a28, visor: 0x9e5818, mask: 'none' },
@@ -1353,14 +1642,15 @@ const ARM_POSES = {
   karambit: { r: [0.78, 0.0, -0.12],  re: [0.72, 0, 0], l: [0.25, 0.0, 0.14],   le: [0.55, 0, 0], gun: [0.20, 0.28, -0.46] },
 };
 
-export function setCharacterWeapon(char, key) {
+export function setCharacterWeapon(char, key, att = null) {
   const u = char.userData;
-  if (u.weaponKey === key) return;
+  const sig = key + '|' + (att ? JSON.stringify(att) : '');
+  if (u.weaponSig === sig) return;
   if (u.weapon) u.gunMount.remove(u.weapon);
-  const w = WEAPON_BUILDERS[key] ? WEAPON_BUILDERS[key]() : createRifle();
+  const w = buildWeapon(key, att);
   if (key === 'knife' || key === 'karambit') w.rotation.x = 0.3;
   u.gunMount.add(w);
-  u.weapon = w; u.weaponKey = key;
+  u.weapon = w; u.weaponKey = key; u.weaponSig = sig;
   const p = ARM_POSES[key] || ARM_POSES.rifle;
   u.arms.right.rotation.set(...p.r); u.arms.right.userData.elbow.rotation.set(...p.re);
   u.arms.left.rotation.set(...p.l); u.arms.left.userData.elbow.rotation.set(...p.le);
@@ -1386,10 +1676,10 @@ export function animateCharacter(char, dt, moving, pitch, crouch) {
 }
 
 // ---------------------------------------------------------------- First-Person Sculpted Tactical Arms + Weapon
-export function createViewModel(key, skinKey = 'viper') {
+export function createViewModel(key, skinKey = 'viper', att = null) {
   const s = SKINS[skinKey] || SKINS.viper;
   const root = new THREE.Group();
-  const gun = WEAPON_BUILDERS[key]();
+  const gun = buildWeapon(key, att);
   root.add(gun);
 
   const uniTex = camoTexture(s.uniform, s.vest);

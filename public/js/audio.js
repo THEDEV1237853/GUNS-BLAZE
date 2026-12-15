@@ -43,10 +43,18 @@ function tone(dest, dur, f1, f2, type = 'sine', vol = 1, t0 = 0) {
 }
 
 // distance 0 = local player
-export function playShot(weapon, distance = 0, pan = 0) {
+export function playShot(weapon, distance = 0, pan = 0, suppressed = false) {
   if (!ctx) return;
-  const att = distance > 0 ? Math.max(0.03, 1 - distance / 120) : 1;
-  const dest = out(att * 0.9, pan);
+  const maxDist = suppressed ? 55 : 120;
+  const att = distance > 0 ? Math.max(0.02, 1 - distance / maxDist) : 1;
+  const dest = out(att * (suppressed ? 0.55 : 0.9), pan);
+  if (suppressed && weapon !== 'knife' && weapon !== 'karambit') {
+    const heavy = weapon === 'sniper' || weapon === 'barrett' || weapon === 'deagle';
+    noise(dest, heavy ? 0.14 : 0.09, 'highpass', heavy ? 2200 : 3200, 1.4, 0.001, heavy ? 0.12 : 0.075);
+    noise(dest, heavy ? 0.10 : 0.06, 'bandpass', heavy ? 1100 : 1600, 1.8, 0.001, heavy ? 0.09 : 0.05);
+    tone(dest, heavy ? 0.09 : 0.055, heavy ? 180 : 280, heavy ? 55 : 95, 'triangle', heavy ? 0.45 : 0.28);
+    return;
+  }
   if (weapon === 'rifle') {
     noise(dest, 0.25, 'lowpass', 2600, 0.8, 0.001, 0.22);
     noise(dest, 0.08, 'bandpass', 900, 1.2, 0.001, 0.07);
