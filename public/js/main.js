@@ -1,10 +1,10 @@
 // Main menu, 3D showcase, settings, lobby browser/room, and match lifecycle
 import * as THREE from '../vendor/three.module.min.js';
-import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS, makeEnvMap } from './models.js?v=8';
-import { WEAPONS, WEAPON_ORDER, WEAPON_CATEGORIES } from './weapons.js?v=8';
-import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js?v=8';
-import { Game, escapeHtml } from './game.js?v=8';
-import * as SFX from './audio.js?v=8';
+import { createCharacter, setCharacterWeapon, SKINS, WEAPON_BUILDERS, makeEnvMap } from './models.js?v=9';
+import { WEAPONS, WEAPON_ORDER, WEAPON_CATEGORIES } from './weapons.js?v=9';
+import { NetClient, LocalServer, PeerHostNet, PeerGuestNet } from './net.js?v=9';
+import { Game, escapeHtml } from './game.js?v=9';
+import * as SFX from './audio.js?v=9';
 
 window.__GB_BOOTED = true;
 const $ = (id) => document.getElementById(id);
@@ -16,6 +16,7 @@ const DEFAULTS = {
   scopeSens: 0.45,
   invertY: false,
   toggleAim: false,
+  touchpadMode: false,
   fov: 75,
   volume: 0.7,
   quality: 'medium',
@@ -214,6 +215,12 @@ class MenuShowcase {
     oldCanvas.replaceWith(freshCanvas);
     this.canvas = freshCanvas;
     this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    this.canvas.addEventListener('wheel', (e) => {
+      if (!this.active) return;
+      e.preventDefault();
+      const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      this.rotY += d * 0.004;
+    }, { passive: false });
     try {
       this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
     } catch {
@@ -431,6 +438,7 @@ renderArmory();
 function buildSettingsForm(container) {
   container.innerHTML = `
     <h4>CONTROLS & AIM</h4>
+    <label>Touchpad mode <input type="checkbox" data-k="touchpadMode" /></label>
     <label>Sensitivity <input type="range" data-k="sensitivity" min="0.2" max="3" step="0.05" /><span></span></label>
     <label>Scope sens <input type="range" data-k="scopeSens" min="0.1" max="1.2" step="0.05" /><span></span></label>
     <label>Invert Y <input type="checkbox" data-k="invertY" /></label>

@@ -1,10 +1,10 @@
 // Core FPS game: rendering, player controller, weapons, remote players, effects, HUD
 import * as THREE from '../vendor/three.module.min.js';
-import { buildMap, buildEnvironment } from './map.js?v=8';
-import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel, makeEnvMap } from './models.js?v=8';
-import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=8';
-import { stepBody, canStand, STAND_HEIGHT, CROUCH_HEIGHT } from './physics.js?v=8';
-import * as SFX from './audio.js?v=8';
+import { buildMap, buildEnvironment } from './map.js?v=9';
+import { createCharacter, setCharacterWeapon, animateCharacter, createViewModel, makeEnvMap } from './models.js?v=9';
+import { WEAPONS, WEAPON_ORDER } from './weapons.js?v=9';
+import { stepBody, canStand, STAND_HEIGHT, CROUCH_HEIGHT } from './physics.js?v=9';
+import * as SFX from './audio.js?v=9';
 
 const $ = (id) => document.getElementById(id);
 const SEND_HZ = 20;
@@ -163,13 +163,24 @@ export class Game {
   updateAimHint() {
     const el = $('aim-hint');
     if (!el) return;
-    if (!this.isActive() || this.locked || this.touchMode) {
+    if (!this.isActive() || this.touchMode) {
       el.classList.add('hidden');
       return;
     }
-    el.textContent = this.freeAim
-      ? 'FREE-AIM MODE · Move mouse or Arrow keys to look · LMB Shoot · Esc Pause'
-      : 'Click screen to lock mouse · WASD Move · Arrows Look · Esc Pause';
+    if (this.locked) {
+      if (this.startHintActive) {
+        el.textContent = 'WASD Move · Touchpad/Mouse Look · F/Click Shoot · E/2-Finger Tap Aim · Esc Pause';
+        el.classList.remove('hidden');
+      } else {
+        el.classList.add('hidden');
+      }
+      return;
+    }
+    el.textContent = this.settings.touchpadMode
+      ? 'TOUCHPAD MODE · Glide to look · F or Tap Shoot · E or 2-Finger Tap Aim · Click to lock'
+      : this.freeAim
+        ? 'FREE-AIM · Glide touchpad/mouse or Arrows to look · F/LMB Shoot · E/RMB Aim · Esc Pause'
+        : 'Click to lock cursor (or glide touchpad to look) · F Shoot · E Aim · Esc Pause';
     el.classList.remove('hidden');
   }
   enableFreeAim() {
@@ -179,11 +190,29 @@ export class Game {
     clearTimeout(this.hintHideTimer);
     this.hintHideTimer = setTimeout(() => {
       if (this.freeAim) $('aim-hint')?.classList.add('hidden');
-    }, 5000);
+    }, 5500);
   }
   applyLook(dx, dy) {
     if (!this.alive) return;
-    let sens = 0.0022 * this.settings.sensitivity;
+    // Reject impossible single-frame pointer-lock/touchpad teleport spikes
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    if (Math.abs(dx) > 180 || Math.abs(dy) > 180) return;
+    dx = Math.max(-120, Math.min(120, dx));
+    dy = Math.max(-120, Math.min(120, dy));
+    if (this.settings.touchpadMode) {
+      // Gentle micro-jitter smoothing on tiny trackpad movements, instant on fast turns
+      const mag = Math.hypot(dx, dy);
+      if (mag < 6) {
+        this.lookSmooth.x = this.lookSmooth.x * 0.35 + dx * 0.65;
+        this.lookSmooth.y = this.lookSmooth.y * 0.35 + dy * 0.65;
+        dx = this.lookSmooth.x;
+        dy = this.lookSmooth.y;
+      } else {
+        this.lookSmooth.x = dx;
+        this.lookSmooth.y = dy;
+      }
+    }
+    let sens = 0.0022 * this.settings.sensitivity * (this.settings.touchpadMode ? 1.55 : 1);
     if (this.scoped) sens *= this.settings.scopeSens;
     else if (this.ads) sens *= 0.75;
     const inv = this.settings.invertY ? -1 : 1;
@@ -196,9 +225,22 @@ export class Game {
   bindInput() {
     this.paused = false;
     this.locked = false;
+    this.lockAt = 0;
     this.freeAim = false;
     this.touchMode = false;
+    this.startHintActive = true;
     this.lastMouse = null;
+    this.cursorX = null;
+    this.lastCursorMoveAt = 0;
+    this.keyFireDown = false;
+    this.fireBufT = 0;
+    this.lastAimKeyAt = 0;
+    this.rmbDownAt = 0;
+    this.rmbToggledOff = false;
+    this.wheelAcc = 0;
+    this.lastWheelEvtAt = 0;
+    this.lastWheelSwitchAt = 0;
+    this.lookSmooth = { x: 0, y: 0 };
     this.touchMove = { x: 0, y: 0, id: null, sx: 0, sy: 0 };
     this.touchLook = { id: null, lx: 0, ly: 0 };
 
@@ -221,6 +263,8 @@ export class Game {
         return;
       }
       if (!this.isActive()) return;
+      if (e.ctrlKey && ['KeyS', 'KeyR', 'KeyF', 'KeyD', 'KeyE'].includes(e.code)) e.preventDefault();
+      const wasDown = !!this.keys[e.code];
       this.keys[e.code] = true;
       if (e.code.startsWith('Digit')) {
         const idx = parseInt(e.code.slice(5), 10) - 1;
@@ -228,27 +272,49 @@ export class Game {
       }
       if (e.code === 'KeyQ') this.selectWeapon(this.prevWeapon || 'glock');
       if (e.code === 'KeyR') this.startReload();
+      if (e.code === 'KeyF' || e.key === 'f' || e.key === 'F') {
+        SFX.initAudio();
+        this.keyFireDown = true;
+        if (!e.repeat && !wasDown) { this.triggerPulled = true; this.fireBufT = 0.11; }
+      }
+      if ((e.code === 'KeyE' || e.key === 'e' || e.key === 'E') && !e.repeat) {
+        const now = performance.now();
+        if (now - this.lastAimKeyAt > 150) {
+          this.lastAimKeyAt = now;
+          SFX.initAudio();
+          this.toggleAim(!this.ads, true);
+        }
+      }
       if (e.code === 'KeyT' || e.code === 'Enter') { e.preventDefault(); this.openChat(); }
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
     };
     this.onKeyUp = (e) => {
       this.keys[e.code] = false;
+      if (e.code === 'KeyF' || e.key === 'f' || e.key === 'F') this.keyFireDown = false;
       if (e.code === 'Tab') $('scoreboard').classList.add('hidden');
     };
     this.onMouseMove = (e) => {
       if (!this.isActive() || !this.alive) return;
+      const now = performance.now();
       if (this.locked) {
+        // Drop initial pointer-lock acquisition jump on trackpads/mice
+        if (now - this.lockAt < 90 && (Math.abs(e.movementX) > 60 || Math.abs(e.movementY) > 60)) return;
         this.applyLook(e.movementX, e.movementY);
         return;
       }
-      if (this.freeAim || (e.buttons & 1) || (e.buttons & 2)) {
-        if (this.lastMouse) {
-          const dx = e.clientX - this.lastMouse.x;
-          const dy = e.clientY - this.lastMouse.y;
-          if (Math.abs(dx) < 250 && Math.abs(dy) < 250) this.applyLook(dx * 1.4, dy * 1.4);
-        }
+      // Unlocked / Free-Aim mode: always allow smooth touchpad glide to look
+      this.cursorX = e.clientX;
+      this.lastCursorMoveAt = now;
+      if (this.lastMouse) {
+        const dx = e.clientX - this.lastMouse.x;
+        const dy = e.clientY - this.lastMouse.y;
+        if (Math.abs(dx) < 160 && Math.abs(dy) < 160) this.applyLook(dx * 1.45, dy * 1.45);
       }
       this.lastMouse = { x: e.clientX, y: e.clientY };
+    };
+    this.onMouseLeave = () => {
+      this.lastMouse = null;
+      this.cursorX = null;
     };
     this.onMouseDown = (e) => {
       if (!this.isActive()) return;
@@ -256,27 +322,70 @@ export class Game {
       SFX.initAudio();
       this.lastMouse = { x: e.clientX, y: e.clientY };
       if (!this.locked && !this.freeAim) this.requestLock();
-      if (e.button === 0) { this.mouseDown = true; this.triggerPulled = true; }
-      if (e.button === 2) this.toggleAim(true);
+      if (e.button === 0) {
+        this.mouseDown = true;
+        this.triggerPulled = true;
+        this.fireBufT = 0.11;
+      }
+      if (e.button === 2) {
+        if (this.settings.toggleAim || this.settings.touchpadMode) {
+          this.toggleAim(!this.ads, true);
+        } else {
+          this.rmbDownAt = performance.now();
+          if (this.ads) {
+            this.toggleAim(false, true);
+            this.rmbToggledOff = true;
+          } else {
+            this.toggleAim(true, true);
+            this.rmbToggledOff = false;
+          }
+        }
+      }
     };
     this.onMouseUp = (e) => {
       if (e.button === 0) this.mouseDown = false;
-      if (e.button === 2 && !this.settings.toggleAim) this.toggleAim(false);
+      if (e.button === 2 && !this.settings.toggleAim && !this.settings.touchpadMode) {
+        if (!this.rmbToggledOff) {
+          const heldMs = performance.now() - (this.rmbDownAt || 0);
+          // Quick 2-finger touchpad tap (<220ms) stays aimed; holding RMB (>=220ms) releases on mouseup
+          if (heldMs >= 220) this.toggleAim(false, true);
+        }
+        this.rmbToggledOff = false;
+      }
     };
     this.onWheel = (e) => {
       if (!this.isActive()) return;
+      // Block browser pinch-zoom and two-finger horizontal Back/Forward swipes while playing
+      e.preventDefault();
+      if (e.ctrlKey) return;
+      if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const now = performance.now();
+      if (now - this.lastWheelEvtAt > 220 || Math.sign(e.deltaY) !== Math.sign(this.wheelAcc)) {
+        this.wheelAcc = 0;
+      }
+      this.lastWheelEvtAt = now;
+      this.wheelAcc += e.deltaY;
+      // Accumulate small precision-touchpad scroll deltas so one flick switches 1 weapon
+      const threshold = e.deltaMode === 1 ? 2 : 65;
+      if (Math.abs(this.wheelAcc) < threshold || now - this.lastWheelSwitchAt < 180) return;
+      const dir = this.wheelAcc > 0 ? 1 : -1;
+      this.wheelAcc = 0;
+      this.lastWheelSwitchAt = now;
       const i = WEAPON_ORDER.indexOf(this.weapon);
-      const n = (i + (e.deltaY > 0 ? 1 : -1) + WEAPON_ORDER.length) % WEAPON_ORDER.length;
+      const n = (i + dir + WEAPON_ORDER.length) % WEAPON_ORDER.length;
       this.selectWeapon(WEAPON_ORDER[n]);
     };
     this.onLockChange = () => {
       const wasLocked = this.locked;
       this.locked = document.pointerLockElement === this.canvas;
       if (this.locked) {
+        this.lockAt = performance.now();
         this.freeAim = false;
+        this.cursorX = null;
+        this.lookSmooth = { x: 0, y: 0 };
         this.setPaused(false);
       } else if (wasLocked) {
-        this.keys = {}; this.mouseDown = false;
+        this.keys = {}; this.mouseDown = false; this.keyFireDown = false; this.fireBufT = 0;
         if (!this.chatOpen && this.running && !this.gameOver) this.setPaused(true);
       }
       this.updateAimHint();
@@ -285,7 +394,23 @@ export class Game {
       this.enableFreeAim();
     };
     this.onContext = (e) => e.preventDefault();
-    this.onBlur = () => { this.keys = {}; this.mouseDown = false; this.lastMouse = null; };
+    this.onBlur = () => {
+      this.keys = {}; this.mouseDown = false; this.keyFireDown = false;
+      this.fireBufT = 0; this.lastMouse = null; this.cursorX = null;
+    };
+
+    // Clickable HUD weapon slots (helpful on touchpads when unlocked / touchscreens)
+    this.slotClicks = [];
+    document.querySelectorAll('.wslot').forEach((el) => {
+      const fn = (e) => {
+        e.stopPropagation();
+        if (!this.isActive() || this.locked) return;
+        SFX.initAudio();
+        if (el.dataset.w && WEAPONS[el.dataset.w]) this.selectWeapon(el.dataset.w);
+      };
+      el.addEventListener('mousedown', fn);
+      this.slotClicks.push([el, fn]);
+    });
 
     // Touch controls (phones / tablets)
     this.onTouchStart = (e) => {
@@ -336,8 +461,8 @@ export class Game {
       el.ontouchstart = (e) => { e.preventDefault(); SFX.initAudio(); down(); };
       el.ontouchend = (e) => { e.preventDefault(); up && up(); };
     };
-    bindTouchBtn('tb-fire', () => { this.mouseDown = true; this.triggerPulled = true; }, () => { this.mouseDown = false; });
-    bindTouchBtn('tb-aim', () => this.toggleAim(!this.ads));
+    bindTouchBtn('tb-fire', () => { this.mouseDown = true; this.triggerPulled = true; this.fireBufT = 0.11; }, () => { this.mouseDown = false; });
+    bindTouchBtn('tb-aim', () => this.toggleAim(!this.ads, true));
     bindTouchBtn('tb-jump', () => { if (this.body.onGround) { this.body.vel.y = 7.2; this.body.onGround = false; } });
     bindTouchBtn('tb-reload', () => this.startReload());
     bindTouchBtn('tb-weapon', () => {
@@ -349,9 +474,10 @@ export class Game {
     document.addEventListener('keydown', this.onKeyDown);
     document.addEventListener('keyup', this.onKeyUp);
     document.addEventListener('mousemove', this.onMouseMove);
+    document.addEventListener('mouseleave', this.onMouseLeave);
     document.addEventListener('mousedown', this.onMouseDown);
     document.addEventListener('mouseup', this.onMouseUp);
-    document.addEventListener('wheel', this.onWheel, { passive: true });
+    document.addEventListener('wheel', this.onWheel, { passive: false });
     document.addEventListener('pointerlockchange', this.onLockChange);
     document.addEventListener('pointerlockerror', this.onLockError);
     document.addEventListener('contextmenu', this.onContext);
@@ -375,7 +501,8 @@ export class Game {
     this.paused = !!show;
     if (show) {
       this.pausedAt = performance.now();
-      this.keys = {}; this.mouseDown = false; this.lastMouse = null;
+      this.keys = {}; this.mouseDown = false; this.keyFireDown = false;
+      this.fireBufT = 0; this.lastMouse = null; this.cursorX = null;
       try { if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock(); } catch {}
     } else {
       $('ingame-settings')?.classList.add('hidden');
@@ -390,7 +517,7 @@ export class Game {
   }
   openChat() {
     this.chatOpen = true;
-    this.keys = {}; this.mouseDown = false;
+    this.keys = {}; this.mouseDown = false; this.keyFireDown = false; this.fireBufT = 0;
     $('chat-input-wrap').classList.remove('hidden');
     $('chat-input').value = '';
     try { if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock(); } catch {}
@@ -626,9 +753,9 @@ export class Game {
     if (!instant) SFX.playSwitch();
     this.updateWeaponHud();
   }
-  toggleAim(on) {
+  toggleAim(on, direct = false) {
     const w = WEAPONS[this.weapon];
-    if (this.settings.toggleAim && on) on = !this.ads;
+    if (!direct && (this.settings.toggleAim || this.settings.touchpadMode) && on) on = !this.ads;
     if (!w || !w.ads || !this.alive || this.reloadT > 0) on = false;
     this.ads = on;
     const scoped = on && !!w?.scope;
@@ -642,7 +769,7 @@ export class Game {
   startReload() {
     const w = WEAPONS[this.weapon], a = this.ammo[this.weapon];
     if (w.melee || this.reloadT > 0 || a.mag >= w.mag || a.reserve <= 0 || !this.alive) return;
-    this.toggleAim(false);
+    this.toggleAim(false, true);
     this.reloadT = w.reload;
     SFX.playReload(this.weapon);
   }
@@ -655,8 +782,10 @@ export class Game {
   fire() {
     const w = WEAPONS[this.weapon];
     if (this.fireCd > 0 || this.reloadT > 0 || this.switchT > 0 || !this.alive) return;
-    if (!w.auto && !this.triggerPulled) return;
+    const semiReady = this.triggerPulled || this.fireBufT > 0;
+    if (!w.auto && !semiReady) return;
     this.triggerPulled = false;
+    this.fireBufT = 0;
     const camPos = this.camera.getWorldPosition(new THREE.Vector3());
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion);
 
@@ -867,6 +996,7 @@ export class Game {
     SFX.setVolume(s.volume);
     $('fps').classList.toggle('hidden', !s.showFps);
     document.documentElement.style.setProperty('--xhair', s.crosshairColor);
+    this.updateAimHint();
   }
 
   // ------------------------------------------------------------------ main loop
@@ -884,6 +1014,8 @@ export class Game {
       this.requestLock();
     }
     this.updateAimHint();
+    clearTimeout(this.startHintTimer);
+    this.startHintTimer = setTimeout(() => { this.startHintActive = false; this.updateAimHint(); }, 5500);
     this.clock = new THREE.Clock();
     const loop = () => {
       if (!this.running) return;
@@ -917,7 +1049,7 @@ export class Game {
   updatePlayer(dt, timerDt = dt) {
     const k = this.keys;
     const w = WEAPONS[this.weapon];
-    // keyboard arrow look (works alongside mouse and in fallback mode)
+    // keyboard arrow look + unlocked touchpad edge-panning for full 360° turning
     if (this.isActive()) {
       const turnRate = 2.2 * (this.scoped ? this.settings.scopeSens : 1);
       const inv = this.settings.invertY ? -1 : 1;
@@ -925,6 +1057,13 @@ export class Game {
       if (k.ArrowRight) this.yaw -= turnRate * dt;
       if (k.ArrowUp) this.pitch = Math.min(1.55, this.pitch + turnRate * 0.75 * dt * inv);
       if (k.ArrowDown) this.pitch = Math.max(-1.55, this.pitch - turnRate * 0.75 * dt * inv);
+      if (!this.locked && !this.touchMode && this.cursorX != null && performance.now() - this.lastCursorMoveAt < 2500) {
+        const edge = 36;
+        const vw = window.innerWidth || 1280;
+        const edgeSpeed = 2.35 * this.settings.sensitivity * (this.scoped ? this.settings.scopeSens : 1);
+        if (this.cursorX < edge) this.yaw += edgeSpeed * (1 - this.cursorX / edge) * dt;
+        else if (this.cursorX > vw - edge) this.yaw -= edgeSpeed * (1 - (vw - this.cursorX) / edge) * dt;
+      }
     }
     // crouch
     const wantCrouch = !!(k.KeyC || k.ControlLeft);
@@ -959,10 +1098,11 @@ export class Game {
     }
     // timers (real wall-clock delta so reloads never stall at low FPS)
     this.fireCd -= timerDt; this.switchT = Math.max(0, this.switchT - timerDt); this.swingT = Math.max(0, this.swingT - timerDt);
+    this.fireBufT = Math.max(0, (this.fireBufT || 0) - timerDt);
     if (this.reloadT > 0) { this.reloadT -= timerDt; if (this.reloadT <= 0) { this.reloadT = 0; this.finishReload(); } }
-    if ((this.mouseDown || this.triggerPulled) && this.isActive()) this.fire();
+    if ((this.mouseDown || this.keyFireDown || this.triggerPulled || this.fireBufT > 0) && this.isActive()) this.fire();
     this.triggerPulled = false;
-    if (sprint && this.ads) this.toggleAim(false);
+    if (sprint && this.ads) this.toggleAim(false, true);
   }
   updateDead(dt) {
     this.deathT += dt;
@@ -1094,10 +1234,12 @@ export class Game {
     this.running = false;
     cancelAnimationFrame(this.raf);
     clearTimeout(this.hintHideTimer);
+    clearTimeout(this.startHintTimer);
     for (const u of this.unsubs) u();
     document.removeEventListener('keydown', this.onKeyDown);
     document.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('mousemove', this.onMouseMove);
+    document.removeEventListener('mouseleave', this.onMouseLeave);
     document.removeEventListener('mousedown', this.onMouseDown);
     document.removeEventListener('mouseup', this.onMouseUp);
     document.removeEventListener('wheel', this.onWheel);
@@ -1106,6 +1248,7 @@ export class Game {
     document.removeEventListener('contextmenu', this.onContext);
     window.removeEventListener('blur', this.onBlur);
     window.removeEventListener('resize', this.onResize);
+    if (this.slotClicks) for (const [el, fn] of this.slotClicks) el.removeEventListener('mousedown', fn);
     this.canvas.removeEventListener('touchstart', this.onTouchStart);
     this.canvas.removeEventListener('touchmove', this.onTouchMove);
     this.canvas.removeEventListener('touchend', this.onTouchEnd);

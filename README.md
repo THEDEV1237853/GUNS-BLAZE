@@ -25,15 +25,16 @@ A 3D browser first-person shooter built with Three.js and WebSockets, featuring 
   - Dedicated Node.js WebSocket server (`server.js`) with public/password-protected lobby browser, waiting room chat, host controls, authoritative hit/kill tracking, respawns, and post-match scoreboards.
   - Automatic **Peer-to-Peer Room Code** multiplayer fallback when hosted statically (e.g. GitHub Pages), plus custom `wss://` server connection support.
   - **Practice vs Bots** offline mode with configurable bot count (1–10), difficulty (`Easy` / `Normal` / `Hard`), score limit, and timer.
-- **Settings (Menu & In-Game Pause):** Mouse sensitivity, scope sensitivity, Invert Y, Toggle ADS, FOV, Graphics quality (`Low` / `Medium` / `High`), Crosshair color, FPS counter, Name tags, and Master volume (saved in `localStorage`).
+- **Settings (Menu & In-Game Pause):** Touchpad mode, mouse sensitivity, scope sensitivity, Invert Y, Toggle ADS, FOV, Graphics quality (`Low` / `Medium` / `High`), Crosshair color, FPS counter, Name tags, and Master volume (saved in `localStorage`).
 
 ## Controls
 | Key | Action |
 |---|---|
 | `W A S D` | Move |
-| `Mouse` | Look |
-| `LMB` / `RMB` | Fire / Aim (Scope) |
-| `1`–`8` / `Wheel` | Switch weapons |
+| `Touchpad` / `Mouse` / `Arrows` | Look |
+| `LMB` / `F` | Fire / Stab (great for laptop touchpads) |
+| `RMB` / `E` / `2-Finger Tap` | Aim / Scope (quick 2-finger tap toggles!) |
+| `1`–`8` / `Scroll` | Switch weapons |
 | `Q` | Previous weapon |
 | `R` | Reload |
 | `Space` | Jump |
